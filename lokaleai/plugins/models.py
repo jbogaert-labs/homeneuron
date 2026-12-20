@@ -88,6 +88,7 @@ class ModelsPlugin(Plugin):
             "est_size": "Download size",
             "free": "Free disk space",
             "unknown": "unknown",
+            "same_as": "same files as {name}",
             "pull_start": "Download",
             "delete": "Delete",
             "delete_confirm": "Type the model name to delete it from disk. This cannot be undone.",
@@ -123,6 +124,7 @@ class ModelsPlugin(Plugin):
             "est_size": "Downloadgrootte",
             "free": "Vrije schijfruimte",
             "unknown": "onbekend",
+            "same_as": "zelfde bestanden als {name}",
             "pull_start": "Downloaden",
             "delete": "Verwijderen",
             "delete_confirm": "Typ de modelnaam om hem van schijf te verwijderen. Dit kan niet ongedaan.",
@@ -176,9 +178,21 @@ class ModelsPlugin(Plugin):
                     }
                 )
             models.sort(key=lambda x: x["name"] or "")
-            # Two tags of the same model (e.g. x:8b and x:latest) share one blob on disk: count it once.
-            total = sum({(m["digest"] or m["name"]): m["size"] or 0 for m in models}.values())
-            return {"reachable": True, "models": models, "total": total, "free": disk_free(c)}
+            # Two tags of the same model (e.g. x:8b and x:latest) share one blob on disk: count it once and mark
+            # the extra tag with the name it shares its files with. Usage of either tag counts for both.
+            first: dict[str, dict] = {}
+            for m in models:
+                if (n := m["name"] or "").endswith(":latest") and not m["last_used"]:
+                    m["last_used"] = usage.get(n.removesuffix(":latest"))
+                key = m["digest"] or m["name"]
+                if key in first:
+                    m["same_as"] = first[key]["name"]
+                    newest = max((first[key]["last_used"], m["last_used"]), key=lambda u: (u or {}).get("ts") or 0)
+                    first[key]["last_used"] = m["last_used"] = newest
+                else:
+                    first[key] = m
+            total = sum((m["size"] or 0) for m in first.values())
+            return {"reachable": True, "models": models, "unique": len(first), "total": total, "free": disk_free(c)}
 
         @r.post("/estimate")
         async def estimate(body: ModelIn, _: User = Depends(require_admin), c: Context = Depends(ctx)):

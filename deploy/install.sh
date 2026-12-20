@@ -6,7 +6,7 @@
 #   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
 #   sudo ./deploy/install.sh --no-firewall          # leave ufw alone (e.g. when ClusterForge manages it)
 #   sudo ./deploy/install.sh --with-ollama          # also install Ollama (official installer, needs internet)
-#   sudo ./deploy/install.sh --admin-user jonas     # name of the first admin (new installs only; default admin)
+#   sudo ./deploy/install.sh --admin-user jonas     # name of the first admin (new installs only; asked when interactive, else admin)
 #   sudo ./deploy/install.sh --verwijder [--purge]  # remove (alias --uninstall); --purge also deletes data
 #   sudo ./deploy/install.sh --lang nl              # messages in Dutch (alias --taal; default follows LAI_LANG/LANG)
 # Lost MFA or password: sudo -u lokaleai /opt/lokale-ai/current/venv/bin/lokale-ai admin reset-mfa USER
@@ -23,7 +23,7 @@ MANAGED=""
 ACTION=install
 FIREWALL=1
 PURGE=0
-ADMIN_USER=admin
+ADMIN_USER=""
 WITH_OLLAMA=0
 SETS=()
 # Language of the messages: --lang/--taal, else LAI_LANG, else the locale (nl_* -> Dutch), else English.
@@ -55,7 +55,7 @@ Lokale AI installer. Voer uit als root vanuit een uitgepakte release-bundel:
   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
   sudo ./deploy/install.sh --no-firewall          # ufw niet aanraken (bv. als ClusterForge het beheert)
   sudo ./deploy/install.sh --with-ollama          # ook Ollama installeren (officiële installer, internet nodig)
-  sudo ./deploy/install.sh --admin-user jonas     # naam van de eerste beheerder (alleen nieuwe installaties; standaard admin)
+  sudo ./deploy/install.sh --admin-user jonas     # naam van de eerste beheerder (alleen nieuwe installaties; gevraagd als interactief, anders admin)
   sudo ./deploy/install.sh --verwijder [--purge]  # verwijderen (alias --uninstall); --purge wist ook de data
   sudo ./deploy/install.sh --lang en              # meldingen in het Engels (alias --taal; standaard volgt LAI_LANG/LANG)
 MFA of wachtwoord kwijt: sudo -u lokaleai /opt/lokale-ai/current/venv/bin/lokale-ai admin reset-mfa GEBRUIKER
@@ -254,6 +254,20 @@ PYEOF
   fi
 done
 
+# First install without --admin-user: ask for a name on the terminal (also works for curl | bash), never
+# silently keep the well-known "admin" when someone is there to answer.
+if [[ $FIRST == 1 && -z $ADMIN_USER ]] && { exec 3</dev/tty; } 2>/dev/null; then
+  for _ in 1 2 3; do
+    printf '%s' "$(t "Name of the first admin [admin]: " "Naam van de eerste beheerder [admin]: ")" >/dev/tty
+    read -r -t 120 -u 3 ADMIN_USER || ADMIN_USER=""
+    ADMIN_USER="${ADMIN_USER:-admin}"
+    [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] && break
+    say "$(t "Use letters, digits and . _ @ - (max 64)." "Gebruik letters, cijfers en . _ @ - (max. 64).")"
+    ADMIN_USER=""
+  done
+  exec 3<&-
+fi
+ADMIN_USER="${ADMIN_USER:-admin}"
 [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] || die "$(t "Invalid --admin-user." "Ongeldige --admin-user.")"
 ADMIN_PW=""
 if [[ $FIRST == 1 ]]; then

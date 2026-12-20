@@ -21,6 +21,19 @@ def _int(name: str, default: int) -> int:
         return default
 
 
+OFFICIAL_REPO = "jbogaert-labs/lokale-ai"
+
+
+def _update_repo() -> str:
+    """Release repository for the update check. Older installers wrote an empty value and the old repo name."""
+    v = os.environ.get("LAI_UPDATE_REPO", "").strip()
+    if v.lower() in ("off", "none", "false", "0"):
+        return ""
+    if not v or v.lower() == "jonasz1996/lokale-ai":
+        return OFFICIAL_REPO
+    return v
+
+
 def _managed_by() -> str:
     """clusterforge / docker / "" (self-managed). Containers are detected when not set explicitly."""
     val = os.environ.get("LAI_MANAGED_BY", "").strip().lower()
@@ -70,8 +83,8 @@ class Settings:
     oidc_label: str = field(default_factory=lambda: os.environ.get("LAI_OIDC_LABEL", "SSO"))
     public_url: str = field(default_factory=lambda: os.environ.get("LAI_PUBLIC_URL", ""))
     # About & updates
-    # Empty = no update check and no self-update (unset = the official repository).
-    update_repo: str = field(default_factory=lambda: os.environ.get("LAI_UPDATE_REPO", "jbogaert-labs/lokale-ai").strip())
+    # Unset or empty = the official repository; "off" = no update check and no self-update.
+    update_repo: str = field(default_factory=lambda: _update_repo())
     # Repository where "Report a bug" opens a new issue.
     issue_repo: str = field(default_factory=lambda: os.environ.get("LAI_ISSUE_REPO", "jbogaert-labs/lokale-ai").strip())
     managed_by: str = field(default_factory=lambda: _managed_by())

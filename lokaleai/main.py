@@ -22,7 +22,7 @@ from pydantic import BaseModel
 from . import __version__, crash, updates
 from .auth import bootstrap_admin, ensure_setup_token, users_router
 from .auth import router as auth_router
-from .config import Settings
+from .config import OFFICIAL_REPO, Settings
 from .context import Context, User, ctx, current_user, require_admin, setting_lock
 from .db import DB
 from .plugins import PLUGIN_ID, PluginRegistry, install_zip
@@ -63,7 +63,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
                 await asyncio.wait_for(c.state["proxy"], 5)
         await c.http.aclose()
 
-    app = FastAPI(title="Lokale AI", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="Lokale AI", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     c = Context(settings=settings, db=DB(settings.db_path), http=httpx.AsyncClient())
     c.plugins = PluginRegistry(c)
     app.state.ctx = c
@@ -212,6 +212,24 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
     def audit(limit: int = 200, _: User = Depends(require_admin), c: Context = Depends(ctx)):
         rows = c.db.all("SELECT ts,username,action,detail FROM audit ORDER BY id DESC LIMIT ?", (max(1, min(limit, 1000)),))
         return [dict(r) for r in rows]
+
+    # The API description is only for signed-in users (a public app should not hand out its full route map).
+    @app.get("/api/openapi.json", include_in_schema=False)
+    def openapi(_: User = Depends(current_user)):
+        return app.openapi()
+
+    # RFC 9116: how to report a vulnerability. Expires is always a year ahead, so it never goes stale.
+    @app.get("/.well-known/security.txt", include_in_schema=False)
+    def security_txt(c: Context = Depends(ctx)):
+        repo = c.settings.issue_repo or OFFICIAL_REPO
+        expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 365 * 86400))
+        body = (
+            f"Contact: https://github.com/{repo}/security/advisories/new\n"
+            f"Policy: https://github.com/{repo}/blob/main/SECURITY.md\n"
+            f"Expires: {expires}\n"
+            "Preferred-Languages: en, nl\n"
+        )
+        return Response(body, media_type="text/plain; charset=utf-8")
 
     @app.get("/healthz")
     def healthz(c: Context = Depends(ctx)):

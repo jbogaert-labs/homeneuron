@@ -28,6 +28,15 @@ const fmt = {
     return `${n.toFixed(n < 10 && i ? 1 : 0)} ${u[i]}`;
   },
   num(n) { return n == null ? '–' : Number(n).toLocaleString(lang === 'nl' ? 'nl-BE' : 'en-GB'); },
+  // Long durations as "2 d 5 h" / "5 h 52 min" (NL: "2 d 5 u" / "5 u 52 min").
+  dur(sec) {
+    if (sec == null) return '–';
+    const h = lang === 'nl' ? 'u' : 'h'; sec = Math.max(0, Math.round(Number(sec)));
+    const d = Math.floor(sec / 86400), hh = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+    if (d) return `${d} d ${hh} ${h}`;
+    if (hh) return `${hh} ${h} ${m} min`;
+    return m ? `${m} min` : `${sec} s`;
+  },
   ms(n) { if (n == null) return '–'; return n < 1000 ? `${Math.round(n)} ms` : n < 60000 ? `${(n / 1000).toFixed(1)} s` : `${(n / 60000).toFixed(1)} min`; },
   time(ts) { if (!ts) return '–'; const d = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts); return d.toLocaleString(lang === 'nl' ? 'nl-BE' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' }); },
   ago(ts) { if (!ts) return '–'; const s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? t('just_now') : s < 5400 ? t('min_ago', { n: Math.round(s / 60) }) : s < 172800 ? t('h_ago', { n: Math.round(s / 3600) }) : t('d_ago', { n: Math.round(s / 86400) }); },
@@ -454,7 +463,7 @@ async function aboutPage() {
   else if (a.update_available) upd = `<p><span class="dot warn"></span>${esc(t('update_available', { v: a.latest }))}</p>`;
   else upd = `<p><span class="dot ok"></span>${esc(t('up_to_date'))}</p>`;
   if (admin) upd += `<p><a class="btn" href="#/admin/updates">${esc(t('tab_updates'))} →</a></p>`;
-  main.innerHTML = `<h1>${esc(t('about'))}</h1><div class="card"><div class="stats"><div class="stat"><div class="v">${esc(a.version)}</div><div class="l">${esc(t('version'))}</div></div><div class="stat"><div class="v">${esc(a.latest || '–')}</div><div class="l">${esc(t('latest'))}</div></div><div class="stat"><div class="v">${esc(fmt.ms(a.uptime_s * 1000))}</div><div class="l">${esc(t('uptime'))}</div></div></div>${upd}</div>
+  main.innerHTML = `<h1>${esc(t('about'))}</h1><div class="card"><div class="stats"><div class="stat"><div class="v">${esc(a.version)}</div><div class="l">${esc(t('version'))}</div></div><div class="stat"><div class="v">${esc(a.latest || '–')}</div><div class="l">${esc(t('latest'))}</div></div><div class="stat"><div class="v">${esc(fmt.dur(a.uptime_s))}</div><div class="l">${esc(t('uptime'))}</div></div></div>${upd}</div>
   <div class="card"><p>${esc(t('about_text'))}</p><p class="muted">${esc(t('license'))}</p></div>${sponsorCard(a)}`;
 }
 

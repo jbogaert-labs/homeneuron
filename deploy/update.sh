@@ -49,7 +49,9 @@ if [[ "${LAI_MANAGED_BY:-}" == "clusterforge" ]]; then
   log "Managed by ClusterForge: self-update refused. Update via ClusterForge."
   exit 1
 fi
-REPO="${LAI_UPDATE_REPO-jbogaert-labs/lokale-ai}"
+REPO="${LAI_UPDATE_REPO:-jbogaert-labs/lokale-ai}"
+[[ "${REPO,,}" == "jonasz1996/lokale-ai" ]] && REPO="jbogaert-labs/lokale-ai"
+[[ "${REPO,,}" =~ ^(off|none|false|0)$ ]] && { log "LAI_UPDATE_REPO=off: no self-update."; exit 1; }
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { log "LAI_UPDATE_REPO not set or invalid: no self-update."; exit 1; }
 
 api="https://api.github.com/repos/$REPO/releases/latest"

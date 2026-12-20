@@ -1,3 +1,12 @@
+// A client that is only an IP address gets a hint (and for admins a link) to name it in the Usage settings.
+const IP = /^(\d{1,3}\.){3}\d{1,3}$|^[0-9a-f:]+:[0-9a-f:]*$/i;
+function usedBy(u, c, admin) {
+  const v = u === '@local' ? c.t('local') : u.trim();
+  if (!IP.test(v)) return `<span class="chip">${c.esc(v)}</span>`;
+  const tip = c.esc(c.t('name_client_hint'));
+  return admin ? `<a class="chip" href="#/admin" title="${tip}">${c.esc(v)} ✎</a>` : `<span class="chip" title="${tip}">${c.esc(v)}</span>`;
+}
+
 const lang = () => document.documentElement.lang || 'en';
 const tr = (v) => (v && typeof v === 'object' ? v[lang()] || v.en || '' : v || '');
 // Display name in the UI language (catalog services); s.name stays the key for API calls and typed confirmations.
@@ -15,7 +24,7 @@ async function draw(el, c, compact) {
     if (!s.manageable) return edit;
     return ['start', 'restart', 'stop'].map((a) => `<button data-a="${a}" data-i="${i}">${c.esc(c.t(a))}</button>`).join(' ') + ' ' + edit;
   };
-  el.innerHTML = `<table><tr><th></th><th>${c.esc(c.t('name'))}</th><th>${c.esc(c.t('purpose'))}</th><th>${c.esc(c.t('used_by'))}</th><th>${c.esc(c.t('http'))}</th><th>${c.esc(c.t('unit'))}</th><th class="num">${c.esc(c.t('latency'))}</th><th class="num">${c.esc(c.t('uptime'))}</th><th class="num">${c.esc(c.t('requests_24h'))}</th><th>${c.esc(c.t('models'))}</th>${admin ? '<th></th>' : ''}</tr>${d.services.map((s, i) => `<tr><td><span class="dot ${s.up ? 'ok' : 'bad'}"></span></td><td>${c.esc(label(s))}${s.catalog ? ` <span class="chip">${c.esc(c.t('managed_by_lai'))}</span>` : ''}${s.plugin ? ` <a class="chip" href="#/p/catalog">${c.esc(c.t('plugin'))}</a>` : ''}</td><td class="muted">${c.esc(tr(s.purpose) || '–')}</td><td>${(s.used_by || []).length ? s.used_by.map((u) => `<span class="chip">${c.esc(u === '@local' ? c.t('local') : u.trim())}</span>`).join(', ') : '<span class="muted">–</span>'}</td><td>${s.http ?? '–'}</td><td>${c.esc(s.unit ?? '–')}</td><td class="num">${c.fmt.ms(s.latency_ms)}</td><td class="num">${s.uptime == null ? '–' : s.uptime + '%'}</td><td class="num">${c.fmt.num(s.requests_24h)}</td><td>${s.models.map((m) => `<span class="chip">${c.esc(m)}</span>`).join('')}</td>${admin ? `<td>${acts(s, i)}</td>` : ''}</tr>`).join('')}</table>`;
+  el.innerHTML = `<table><tr><th></th><th>${c.esc(c.t('name'))}</th><th>${c.esc(c.t('purpose'))}</th><th>${c.esc(c.t('used_by'))}</th><th>${c.esc(c.t('http'))}</th><th>${c.esc(c.t('unit'))}</th><th class="num">${c.esc(c.t('latency'))}</th><th class="num">${c.esc(c.t('uptime'))}</th><th class="num">${c.esc(c.t('requests_24h'))}</th><th>${c.esc(c.t('models'))}</th>${admin ? '<th></th>' : ''}</tr>${d.services.map((s, i) => `<tr><td><span class="dot ${s.up ? 'ok' : 'bad'}"></span></td><td>${c.esc(label(s))}${s.catalog ? ` <span class="chip">${c.esc(c.t('managed_by_lai'))}</span>` : ''}${s.plugin ? ` <a class="chip" href="#/p/catalog">${c.esc(c.t('plugin'))}</a>` : ''}</td><td class="muted">${c.esc(tr(s.purpose) || '–')}</td><td>${(s.used_by || []).length ? s.used_by.map((u) => usedBy(u, c, admin)).join(', ') : '<span class="muted">–</span>'}</td><td>${s.http ?? '–'}</td><td>${c.esc(s.unit ?? '–')}</td><td class="num">${c.fmt.ms(s.latency_ms)}</td><td class="num">${s.uptime == null ? '–' : s.uptime + '%'}</td><td class="num">${c.fmt.num(s.requests_24h)}</td><td>${s.models.map((m) => `<span class="chip">${c.esc(m)}</span>`).join('')}</td>${admin ? `<td>${acts(s, i)}</td>` : ''}</tr>`).join('')}</table>`;
   el.querySelectorAll('button[data-a]').forEach((b) => (b.onclick = async () => {
     const s = d.services[+b.dataset.i];
     const action = b.dataset.a;
