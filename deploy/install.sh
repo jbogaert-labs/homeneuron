@@ -141,7 +141,7 @@ if [[ $ACTION == uninstall ]]; then
     done
   fi
   if [[ $PURGE == 1 ]]; then
-    rm -rf "$DATA" "$ENVF" /root/lokale-ai-admin.txt
+    rm -rf "$DATA" "$ENVF" /root/lokale-ai-admin.txt /var/lib/lokale-ai-update
     userdel "$SVC_USER" 2>/dev/null || true
     say "$(t "Removed, including data and settings." "Verwijderd, inclusief data en instellingen.")"
   else
@@ -283,6 +283,9 @@ fi
 install -m 0644 "$HERE/deploy/systemd/"lokale-ai.service "$HERE/deploy/systemd/"lokale-ai-update.{path,service} \
   "$HERE/deploy/systemd/"lokale-ai-helper.service /etc/systemd/system/
 install -d -m 0750 /var/lib/lokale-ai-services
+# Update log + status: written by root (update.sh), read by the app. Outside the app's own data dir so the app
+# user cannot swap these files for links to other files that root would then write to.
+install -d -o root -g "$SVC_USER" -m 0750 /var/lib/lokale-ai-update
 [[ -L $PREFIX/current ]] && ln -sfn "$(readlink -f "$PREFIX/current")" "$PREFIX/previous"
 ln -sfn "$REL" "$PREFIX/current"
 

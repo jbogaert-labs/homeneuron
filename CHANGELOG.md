@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1
+
+Review of 0.4.0 (bugfixes and security, no new features):
+
+- Security: the self-update log and status are now written by root into `/var/lib/lokale-ai-update` (root-owned) instead of the app's own data directory. Before, the app user could replace those files with links, so the root update script would write to a file of its choosing.
+- The per-address limit on browser error reports no longer grows without bound.
+- Dutch: the services tidy message reads "statuscontrole".
+- Tests: no network access (model registry pointed at a closed port) and the log-collector test no longer fails when a second boundary passes.
+
 ## 0.4.0
 
 Code review round: bug fixes, security hardening, a self-update page and a crash reporter.
