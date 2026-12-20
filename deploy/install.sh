@@ -6,7 +6,7 @@
 #   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
 #   sudo ./deploy/install.sh --no-firewall          # leave ufw alone (e.g. when ClusterForge manages it)
 #   sudo ./deploy/install.sh --with-ollama          # also install Ollama (official installer, needs internet)
-#   sudo ./deploy/install.sh --admin-user jonas     # name of the first admin (new installs only; default admin)
+#   sudo ./deploy/install.sh --admin-user jonas     # name of the first admin (new installs only; asked when interactive, else admin)
 #   sudo ./deploy/install.sh --verwijder [--purge]  # remove (alias --uninstall); --purge also deletes data
 #   sudo ./deploy/install.sh --lang nl              # messages in Dutch (alias --taal; default follows LAI_LANG/LANG)
 # Lost MFA or password: sudo -u lokaleai /opt/lokale-ai/current/venv/bin/lokale-ai admin reset-mfa USER
@@ -23,7 +23,7 @@ MANAGED=""
 ACTION=install
 FIREWALL=1
 PURGE=0
-ADMIN_USER=admin
+ADMIN_USER=""
 WITH_OLLAMA=0
 SETS=()
 # Language of the messages: --lang/--taal, else LAI_LANG, else the locale (nl_* -> Dutch), else English.
@@ -55,7 +55,7 @@ Lokale AI installer. Voer uit als root vanuit een uitgepakte release-bundel:
   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
   sudo ./deploy/install.sh --no-firewall          # ufw niet aanraken (bv. als ClusterForge het beheert)
   sudo ./deploy/install.sh --with-ollama          # ook Ollama installeren (officiële installer, internet nodig)
-  sudo ./deploy/install.sh --admin-user jonas     # naam van de eerste beheerder (alleen nieuwe installaties; standaard admin)
+  sudo ./deploy/install.sh --admin-user jonas     # naam van de eerste beheerder (alleen nieuwe installaties; gevraagd als interactief, anders admin)
   sudo ./deploy/install.sh --verwijder [--purge]  # verwijderen (alias --uninstall); --purge wist ook de data
   sudo ./deploy/install.sh --lang en              # meldingen in het Engels (alias --taal; standaard volgt LAI_LANG/LANG)
 MFA of wachtwoord kwijt: sudo -u lokaleai /opt/lokale-ai/current/venv/bin/lokale-ai admin reset-mfa GEBRUIKER
@@ -92,7 +92,7 @@ health() {
 port_busy() {
   # Something other than Lokale AI already listens on the port.
   systemctl is-active --quiet lokale-ai.service 2>/dev/null && return 1
-  if command -v ss >/dev/null; then ss -Hltn "sport = :$1" 2>/dev/null | grep -q .; return $?; fi
+  if command -v ss >/dev/null; then grep -q . <<<"$(ss -Hltn "sport = :$1" 2>/dev/null)"; return $?; fi
   return 1
 }
 
@@ -105,7 +105,7 @@ start_service() {
   systemctl restart lokale-ai-update.path || true
   if ! health; then
     # Some containers (unprivileged LXC without nesting) refuse systemd sandboxing (status 226/NAMESPACE).
-    if systemctl status lokale-ai.service 2>/dev/null | grep -q "226/NAMESPACE"; then
+    if grep -q "226/NAMESPACE" <<<"$(systemctl status lokale-ai.service 2>/dev/null)"; then
       say "$(t "Container refuses sandboxing; using a lighter unit (drop-in)." "Container weigert sandboxing; lichtere unit gebruikt (drop-in).")"
       mkdir -p /etc/systemd/system/lokale-ai.service.d
       cat > /etc/systemd/system/lokale-ai.service.d/10-container.conf <<'EOF'
@@ -135,7 +135,7 @@ if [[ $ACTION == uninstall ]]; then
   systemctl daemon-reload
   rm -rf "$PREFIX"
   if command -v ufw >/dev/null; then
-    while ufw status numbered 2>/dev/null | grep -q "# lokale-ai"; do
+    while grep -q "# lokale-ai" <<<"$(ufw status numbered 2>/dev/null)"; do
       n="$(ufw status numbered | grep "# lokale-ai" | head -1 | sed -E 's/^\[ *([0-9]+)\].*/\1/')"
       ufw --force delete "$n" >/dev/null || break
     done
@@ -254,6 +254,20 @@ PYEOF
   fi
 done
 
+# First install without --admin-user: ask for a name on the terminal (also works for curl | bash), never
+# silently keep the well-known "admin" when someone is there to answer.
+if [[ $FIRST == 1 && -z $ADMIN_USER ]] && { exec 3</dev/tty; } 2>/dev/null; then
+  for _ in 1 2 3; do
+    printf '%s' "$(t "Name of the first admin [admin]: " "Naam van de eerste beheerder [admin]: ")" >/dev/tty
+    read -r -t 120 -u 3 ADMIN_USER || ADMIN_USER=""
+    ADMIN_USER="${ADMIN_USER:-admin}"
+    [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] && break
+    say "$(t "Use letters, digits and . _ @ - (max 64)." "Gebruik letters, cijfers en . _ @ - (max. 64).")"
+    ADMIN_USER=""
+  done
+  exec 3<&-
+fi
+ADMIN_USER="${ADMIN_USER:-admin}"
 [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] || die "$(t "Invalid --admin-user." "Ongeldige --admin-user.")"
 ADMIN_PW=""
 if [[ $FIRST == 1 ]]; then
@@ -262,9 +276,9 @@ if [[ $FIRST == 1 ]]; then
 fi
 
 # Host firewall: if ufw is active, allow the web port from private networks only (once).
-if [[ $FIREWALL == 1 ]] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+if [[ $FIREWALL == 1 ]] && command -v ufw >/dev/null && grep -q "Status: active" <<<"$(ufw status 2>/dev/null)"; then
   LPORT="$(grep -E '^LAI_PORT=' "$ENVF" | cut -d= -f2)"
-  if ! ufw status | grep -qE "^${LPORT:-8095}/tcp .*ALLOW"; then
+  if ! grep -qE "^${LPORT:-8095}/tcp .*ALLOW" <<<"$(ufw status)"; then
     for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
       ufw allow proto tcp from "$net" to any port "${LPORT:-8095}" comment lokale-ai >/dev/null
     done

@@ -40,7 +40,7 @@ sudo ./deploy/install.sh            # voeg --port 8095 toe om de poort te wijzig
 
 Alle Python-wheels zitten in de bundel, dus de machine heeft geen internet nodig. Het eerste
 beheerderswachtwoord staat in `/root/lokale-ai-admin.txt`. Meld aan, stel MFA in onder Account en
-wijzig het wachtwoord (`--admin-user NAAM` kiest de naam bij een nieuwe installatie). Instellingen
+wijzig het wachtwoord. Een nieuwe installatie vraagt de naam van de beheerder (`--admin-user NAAM` zet hem zonder vragen; zonder terminal wordt het `admin`). Instellingen
 staan in `/etc/lokale-ai.env` (zie [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
 
 Terug naar de vorige versie (met database): `sudo /opt/lokale-ai/current/deploy/install.sh --terug`.
@@ -109,7 +109,7 @@ netwerk eerst het beheerdersaccount kan claimen.
 
 Alle variabelen staan in de tabel in de [Engelse versie](install.md#settings-etclokale-aienv); de
 belangrijkste nieuwe: `LAI_PROXY_HOST`, `LAI_PROXY_ALLOW_MANAGE`, `LAI_FORWARDED_ALLOW_IPS`,
-`LAI_ISSUE_REPO`, `LAI_SPONSOR_URL`/`LAI_BMC_URL`, `LAI_SESSION_HOURS`. `LAI_UPDATE_REPO=` (leeg) zet de
+`LAI_ISSUE_REPO`, `LAI_SPONSOR_URL`/`LAI_BMC_URL`, `LAI_SESSION_HOURS`. `LAI_UPDATE_REPO=off` zet de
 updatecheck uit. De root-helper weigert systeemunits (netwerk, SSH, firewall, VPN, opslag, …); voor een
 strikte lijst zet je de toegelaten units één per regel in `/etc/lokale-ai/units.allow`.
 

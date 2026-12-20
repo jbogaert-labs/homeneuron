@@ -11,7 +11,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from ..context import Context, User, ctx, current_user, require_admin
+from ..context import Context, Hours, User, ctx, current_user, require_admin
 from . import Plugin
 
 
@@ -120,7 +120,7 @@ class OllamaPlugin(Plugin):
             return {"reachable": True, "version": version, "models": models}
 
         @r.get("/history")
-        def history(hours: float = 24, _: User = Depends(current_user), c: Context = Depends(ctx)):
+        def history(hours: Hours = 24, _: User = Depends(current_user), c: Context = Depends(ctx)):
             now = time.time()
             return c.db.series("ollama.vram.", now - hours * 3600, now)
 

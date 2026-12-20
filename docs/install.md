@@ -38,7 +38,7 @@ sudo ./deploy/install.sh            # add --port 8095 to change the port
 
 The bundle contains all Python wheels, so no internet access is needed on the box. The first admin
 password is written to `/root/lokale-ai-admin.txt`. Log in, set up MFA under Account, change the
-password (`--admin-user NAME` chooses the name on a new install). Settings live in `/etc/lokale-ai.env` (see [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
+password. A new install asks for the admin name (`--admin-user NAME` sets it without asking; without a terminal it is `admin`). Settings live in `/etc/lokale-ai.env` (see [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
 
 Roll back to the previous version (database included): `sudo /opt/lokale-ai/current/deploy/install.sh --terug`.
 Remove: `sudo /opt/lokale-ai/current/deploy/install.sh --verwijder` (data kept; add `--purge` to delete it).
@@ -120,7 +120,7 @@ on the network can claim the admin account first.
 | `LAI_PUBLIC_URL` | empty | Public address (needed for SSO behind a proxy) |
 | `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies whose `X-Forwarded-For` is trusted |
 | `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | empty / `SSO` | Optional SSO |
-| `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Release source; empty = no update check |
+| `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Release source; `off` = no update check |
 | `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Where "Report on GitHub" opens an issue |
 | `LAI_MANAGED_BY` | empty (`docker` in the image) | `clusterforge` / `docker`: no self-update |
 | `LAI_SPONSOR_URL` / `LAI_BMC_URL` | the project's pages | Sponsor buttons (empty = hidden) |

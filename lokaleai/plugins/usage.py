@@ -20,7 +20,7 @@ import httpx
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from ..context import Context, User, ctx, current_user
+from ..context import Context, Hours, User, ctx, current_user
 from . import Plugin
 
 GIN_RE = re.compile(
@@ -45,8 +45,8 @@ def parse_gin(line: str) -> dict | None:
 
 
 def client_name(clients: dict, ip: str, header: str | None = None) -> str:
-    if header:
-        return header[:64]
+    if header and (h := "".join(ch for ch in header if ch.isprintable()).strip()):
+        return h[:64]
     return (clients or {}).get(ip) or ip
 
 
@@ -118,8 +118,22 @@ TAIL_BYTES = 256 * 1024
 BODY_PEEK = 1024 * 1024  # bodies up to this size are read to find the model; larger ones are streamed
 
 
+def _norm_path(path: str) -> str:
+    """Collapse "//", "." and ".." so "api//pull" or "x/../api/pull" cannot slip past the prefix checks."""
+    parts: list[str] = []
+    for seg in path.split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            if parts:
+                parts.pop()
+            continue
+        parts.append(seg)
+    return "/".join(parts)
+
+
 def _is(path: str, prefixes: tuple[str, ...]) -> bool:
-    p = path.strip("/")
+    p = _norm_path(path).lower()
     return any(p == x or p.startswith(x + "/") for x in prefixes)
 
 
@@ -130,9 +144,13 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
 
     @proxy.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"])
     async def forward(path: str, request: Request):
+        path = _norm_path(path)  # forward exactly the path that was checked
         if _is(path, MANAGE_PATHS) and not c.settings.proxy_allow_manage:
             return JSONResponse({"error": "refused by Lokale AI metering proxy (LAI_PROXY_ALLOW_MANAGE=0)"}, status_code=403)
-        size = int(request.headers.get("content-length") or 0)
+        try:
+            size = max(int(request.headers.get("content-length") or 0), 0)
+        except ValueError:
+            return JSONResponse({"error": "bad Content-Length"}, status_code=400)
         model = None
         if size and size > BODY_PEEK or _is(path, ("api/blobs",)):
             content = request.stream()  # large uploads pass through without being held in memory
@@ -305,7 +323,7 @@ class UsagePlugin(Plugin):
         r = APIRouter(tags=["usage"])
 
         @r.get("/summary")
-        def summary(hours: float = 24, _: User = Depends(current_user), c: Context = Depends(ctx)):
+        def summary(hours: Hours = 24, _: User = Depends(current_user), c: Context = Depends(ctx)):
             since = time.time() - hours * 3600
             rows = c.db.all(
                 "SELECT client, COUNT(*) AS requests, SUM(prompt_tokens) AS tin, SUM(completion_tokens) AS tout, "
@@ -331,7 +349,7 @@ class UsagePlugin(Plugin):
             }
 
         @r.get("/timeline")
-        def timeline(hours: float = 24, buckets: int = 48, _: User = Depends(current_user), c: Context = Depends(ctx)):
+        def timeline(hours: Hours = 24, buckets: int = 48, _: User = Depends(current_user), c: Context = Depends(ctx)):
             now = time.time()
             since = now - hours * 3600
             step = max(hours * 3600 / max(min(buckets, 500), 1), 60)

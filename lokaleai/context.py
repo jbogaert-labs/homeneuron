@@ -5,10 +5,10 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import httpx
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Query, Request
 
 from .config import Settings
 from .db import DB
@@ -109,3 +109,7 @@ def require_admin(request: Request) -> User:
         # Admin actions need MFA set up first (local login + MFA principle).
         raise HTTPException(403, "mfa_setup_required")
     return user
+
+
+# Time span for history/usage endpoints: positive and at most ~13 months (also rejects nan/inf).
+Hours = Annotated[float, Query(gt=0, le=24 * 400)]

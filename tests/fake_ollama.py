@@ -34,7 +34,14 @@ def make_app() -> FastAPI:
     def tags():
         return {
             "models": [
-                {"name": n, "model": n, "size": m["size"], "modified_at": "2026-12-01T10:00:00Z", "details": details(n)}
+                {
+                    "name": n,
+                    "model": n,
+                    "digest": m.get("digest", n),
+                    "size": m["size"],
+                    "modified_at": "2026-12-01T10:00:00Z",
+                    "details": details(n),
+                }
                 for n, m in library.items()
             ]
         }

@@ -2,10 +2,10 @@
 async function list(el, c) {
   const d = await c.api('/list');
   if (!d.reachable) { el.innerHTML = `<p><span class="dot bad"></span>Ollama ✗</p><p class="muted">${c.esc(c.t('no_ollama'))} <a href="#/p/catalog">${c.esc(c.t('plugins'))}</a></p>`; return d; }
-  let html = `<div class="stats"><div class="stat"><div class="v">${d.models.length}</div><div class="l">${c.esc(c.t('library'))}</div></div><div class="stat"><div class="v">${c.fmt.bytes(d.total)}</div><div class="l">${c.esc(c.t('size'))}</div></div><div class="stat"><div class="v">${d.free == null ? c.esc(c.t('unknown')) : c.fmt.bytes(d.free)}</div><div class="l">${c.esc(c.t('free'))}</div></div></div>`;
+  let html = `<div class="stats"><div class="stat"><div class="v">${d.unique ?? d.models.length}</div><div class="l">${c.esc(c.t('library'))}</div></div><div class="stat"><div class="v">${c.fmt.bytes(d.total)}</div><div class="l">${c.esc(c.t('size'))}</div></div><div class="stat"><div class="v">${d.free == null ? c.esc(c.t('unknown')) : c.fmt.bytes(d.free)}</div><div class="l">${c.esc(c.t('free'))}</div></div></div>`;
   html += `<table><tr><th>${c.esc(c.t('model'))}</th><th>${c.esc(c.t('params'))}</th><th>${c.esc(c.t('quant'))}</th><th class="num">${c.esc(c.t('size'))}</th><th>${c.esc(c.t('last_used'))}</th><th></th></tr>`;
   for (const m of d.models) {
-    html += `<tr><td>${c.esc(m.name)}<div class="muted">${c.esc(m.family || '')}</div></td><td>${c.esc(m.parameter_size || '–')}</td><td>${c.esc(m.quantization_level || '–')}</td><td class="num">${c.fmt.bytes(m.size)}</td><td>${m.last_used ? `${c.esc(m.last_used.client)} <span class="muted">${c.esc(c.fmt.ago(m.last_used.ts))}</span>` : '–'}</td><td>${c.isAdmin ? `<button class="danger" data-del="${c.esc(m.name)}">${c.esc(c.t('delete'))}</button>` : ''}</td></tr>`;
+    html += `<tr><td>${c.esc(m.name)}<div class="muted">${c.esc(m.family || '')}${m.same_as ? ` · ${c.esc(c.t('same_as', { name: m.same_as }))}` : ''}</div></td><td>${c.esc(m.parameter_size || '–')}</td><td>${c.esc(m.quantization_level || '–')}</td><td class="num">${m.same_as ? `<span class="muted" title="${c.esc(c.t('same_as', { name: m.same_as }))}">(${c.fmt.bytes(m.size)})</span>` : c.fmt.bytes(m.size)}</td><td>${m.last_used ? `${c.esc(m.last_used.client)} <span class="muted">${c.esc(c.fmt.ago(m.last_used.ts))}</span>` : '–'}</td><td>${c.isAdmin ? `<button class="danger" data-del="${c.esc(m.name)}">${c.esc(c.t('delete'))}</button>` : ''}</td></tr>`;
   }
   html += '</table>';
   if (!d.models.some((m) => m.last_used)) html += `<p class="muted">${c.esc(c.t('last_used_hint'))}</p>`;
@@ -46,7 +46,7 @@ async function pulls(el, c) {
 export default {
   async overview(el, c) {
     const d = await c.api('/list');
-    el.innerHTML = d.reachable ? `<div class="stats"><div class="stat"><div class="v">${d.models.length}</div><div class="l">${c.esc(c.t('library'))}</div></div><div class="stat"><div class="v">${c.fmt.bytes(d.total)}</div><div class="l">${c.esc(c.t('size'))}</div></div><div class="stat"><div class="v">${d.free == null ? '–' : c.fmt.bytes(d.free)}</div><div class="l">${c.esc(c.t('free'))}</div></div></div>` : `<p><span class="dot bad"></span>Ollama ✗</p><p class="muted">${c.esc(c.t('no_ollama'))} <a href="#/p/catalog">${c.esc(c.t('plugins'))}</a></p>`;
+    el.innerHTML = d.reachable ? `<div class="stats"><div class="stat"><div class="v">${d.unique ?? d.models.length}</div><div class="l">${c.esc(c.t('library'))}</div></div><div class="stat"><div class="v">${c.fmt.bytes(d.total)}</div><div class="l">${c.esc(c.t('size'))}</div></div><div class="stat"><div class="v">${d.free == null ? '–' : c.fmt.bytes(d.free)}</div><div class="l">${c.esc(c.t('free'))}</div></div></div>` : `<p><span class="dot bad"></span>Ollama ✗</p><p class="muted">${c.esc(c.t('no_ollama'))} <a href="#/p/catalog">${c.esc(c.t('plugins'))}</a></p>`;
   },
   async render(root, c) {
     root.innerHTML = `${c.isAdmin ? `<div class="card" id="pull"></div>` : ''}<div class="card" id="prog"></div><div class="card" id="lib"></div>`;

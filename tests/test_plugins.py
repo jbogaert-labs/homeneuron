@@ -66,6 +66,19 @@ def test_models_list_pull_delete(admin):
     assert admin.post("/api/p/models/delete", json={"model": "tiny:1b", "confirm": "tiny:1b"}).status_code == 200
 
 
+def test_models_same_blob_counted_once(admin, fake_ollama):
+    lib = fake_ollama[1].state.library
+    before = admin.get("/api/p/models/list").json()
+    lib["llama3.1:latest"] = {**lib["llama3.1:8b"], "digest": "llama3.1:8b"}
+    try:
+        d = admin.get("/api/p/models/list").json()
+    finally:
+        lib.pop("llama3.1:latest")
+    alias = next(m for m in d["models"] if m["name"] == "llama3.1:latest")
+    assert alias["same_as"] == "llama3.1:8b"
+    assert d["unique"] == before["unique"] and d["total"] == before["total"]
+
+
 def test_models_delete_refuses_loaded(admin):
     admin.post("/api/p/ollama/load", json={"model": "qwen3:8b"})
     r = admin.post("/api/p/models/delete", json={"model": "qwen3:8b", "confirm": "qwen3:8b"})
@@ -254,6 +267,23 @@ def test_crash_reporter(admin):
     assert admin.get("/api/crash").json()["crashes"] == []
 
 
+def test_openapi_needs_login_and_security_txt(client):
+    assert client.get("/openapi.json").status_code == 404
+    assert client.get("/api/openapi.json").status_code == 401
+    r = client.get("/.well-known/security.txt")
+    assert r.status_code == 200 and r.text.startswith("Contact: https://github.com/") and "Expires: " in r.text
+
+
+def test_update_repo_defaults(monkeypatch):
+    from lokaleai.config import OFFICIAL_REPO, _update_repo
+
+    for v, want in [("", OFFICIAL_REPO), ("Jonasz1996/lokale-ai", OFFICIAL_REPO), ("off", ""), ("me/fork", "me/fork")]:
+        monkeypatch.setenv("LAI_UPDATE_REPO", v)
+        assert _update_repo() == want
+    monkeypatch.delenv("LAI_UPDATE_REPO")
+    assert _update_repo() == OFFICIAL_REPO
+
+
 def test_static_and_headers(client):
     r = client.get("/")
     assert r.status_code == 200 and "Lokale AI" in r.text
@@ -433,6 +463,10 @@ def test_proxy_tokens_long_answer_and_manage_block(admin):
     with TestClient(proxy) as pc:
         assert pc.request("DELETE", "/api/delete", json={"model": "x"}).status_code == 403
         assert pc.post("/api/pull", json={"model": "x"}).status_code == 403
+        for sneaky in ("/api//pull", "/API/Pull", "/x/../api/pull", "/api/./delete", "/api%2Fpull"):
+            assert pc.post(sneaky, json={"model": "x"}).status_code == 403, sneaky
+    assert admin.get("/api/p/usage/summary?hours=nan").status_code == 422
+    assert admin.get("/api/p/usage/summary?hours=-5").status_code == 422
 
 
 def test_keep_alive_forever_is_a_number(admin, fake_ollama):
