@@ -5,10 +5,15 @@
 set -euo pipefail
 DATA="${LAI_DATA_DIR:-/var/lib/lokale-ai}"
 TRIGGER="$DATA/update.request"
-LOG="$DATA/update.log"
-STATUS="$DATA/update.status"
+# Log and status live in a root-owned directory: the data dir belongs to the app user, who could otherwise
+# replace them with links to files that this root script would then overwrite.
+OUT="${LAI_UPDATE_DIR:-/var/lib/lokale-ai-update}"
 GROUP=lokaleai
 getent group "$GROUP" >/dev/null || GROUP=root
+install -d -o root -g "$GROUP" -m 0750 "$OUT"
+[[ "$(stat -c %U "$OUT")" == root && ! -L "$OUT" ]] || { echo "Unsafe update directory $OUT" >&2; exit 1; }
+LOG="$OUT/update.log"
+STATUS="$OUT/update.status"
 FROM="$(grep -oE '__version__ = "[^"]+"' /opt/lokale-ai/current/venv/lib/python3*/site-packages/lokaleai/__init__.py 2>/dev/null | head -1 | cut -d'"' -f2 || true)"
 STARTED="$(date +%s)"
 

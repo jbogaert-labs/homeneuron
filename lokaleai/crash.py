@@ -192,6 +192,8 @@ def client_error(body: ClientError, request: Request, user: User = Depends(curre
     if not settings(c)["client_errors"]:
         return {"ok": False}
     bucket = c.state.setdefault("client_errors", {})
+    if len(bucket) > 5000:  # many distinct addresses: start over rather than grow without bound
+        bucket.clear()
     key, now = client_ip(request), time.time()
     hits = [t for t in bucket.get(key, []) if now - t < 60]
     if len(hits) >= 20:

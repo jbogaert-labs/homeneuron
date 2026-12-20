@@ -94,12 +94,22 @@ class Settings:
         return self.data_dir / "update.request"
 
     @property
+    def update_dir(self) -> Path:
+        """Where update.sh (root) writes its log and status. Root-owned on a normal install; the data dir
+        is only the fallback for development and tests."""
+        d = os.environ.get("LAI_UPDATE_DIR")
+        if d:
+            return Path(d)
+        default = Path("/var/lib/lokale-ai-update")
+        return default if default.is_dir() else self.data_dir
+
+    @property
     def update_log(self) -> Path:
-        return self.data_dir / "update.log"
+        return self.update_dir / "update.log"
 
     @property
     def update_status(self) -> Path:
-        return self.data_dir / "update.status"
+        return self.update_dir / "update.status"
 
     @property
     def setup_token_file(self) -> Path:

@@ -214,3 +214,15 @@ def test_cli_reset_mfa(admin, monkeypatch, capsys):
     assert admin_cli(["reset-mfa", "admin"]) == 0
     assert admin.ctx.db.one("SELECT totp_enabled FROM users WHERE username='admin'")["totp_enabled"] == 0
     assert admin_cli(["reset-mfa", "nobody"]) == 1
+
+
+def test_update_dir_outside_data_dir(tmp_path, monkeypatch):
+    """The root-written update log/status must not live in the app's own data dir on a real install."""
+    from lokaleai.config import Settings
+
+    monkeypatch.setenv("LAI_UPDATE_DIR", str(tmp_path / "upd"))
+    s = Settings()
+    s.data_dir = tmp_path / "data"
+    assert s.update_log.parent == tmp_path / "upd" and s.update_status.parent == tmp_path / "upd"
+    monkeypatch.delenv("LAI_UPDATE_DIR")
+    assert s.update_dir in (s.data_dir, __import__("pathlib").Path("/var/lib/lokale-ai-update"))

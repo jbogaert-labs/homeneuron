@@ -95,7 +95,8 @@ def test_gpu_parsers():
     assert current_slot([{"bad": 1}], 1) is None
 
 
-def test_usage_log_collector(admin):
+def test_usage_log_collector(admin, monkeypatch):
+    monkeypatch.setenv("FAKE_LOG_TS", str(int(time.time()) - 5))  # same lines on both runs
     admin.post("/api/plugins/usage/config", json={"clients": {"10.0.0.5": "Media"}})
     p = admin.ctx.plugins.plugins["usage"]
     admin.ctx.db.set_setting("usage.log_since", time.time() - 120)

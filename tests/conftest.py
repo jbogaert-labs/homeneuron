@@ -54,7 +54,12 @@ def _clear_rate_limits():
 
 
 @pytest.fixture
-def settings(tmp_path, fake_ollama):
+def settings(tmp_path, fake_ollama, monkeypatch):
+    from lokaleai.plugins import models
+
+    # Tests never reach the internet: the model registry points at a closed local port.
+    monkeypatch.setattr(models, "REGISTRY", "http://127.0.0.1:9")
+    monkeypatch.setenv("LAI_UPDATE_DIR", str(tmp_path))
     s = Settings()
     s.data_dir = tmp_path
     s.ollama_url = fake_ollama[0]
