@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import contextlib
 import getpass
+import json
 import logging
 import os
 import sys
@@ -149,7 +150,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
                 continue
             v = body[f["key"]]
             t = f.get("type")
-            if t == "json" and not isinstance(v, (list, dict)):
+            if t == "json" and (not isinstance(v, (list, dict)) or len(json.dumps(v)) > 100_000):
                 raise HTTPException(400, f"bad_value:{f['key']}")
             if t == "bool":
                 if isinstance(v, str) and v.strip().lower() in {"false", "0", "no", "off", ""}:

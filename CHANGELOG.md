@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.2
+
+Web check of 20/12 and a deep security scan of the code (bugfixes and security, no new features):
+
+- Updates: an empty `LAI_UPDATE_REPO` (written by older installers) and the old repository name now mean the official repository, so "About & updates" sees new releases again. `LAI_UPDATE_REPO=off` turns the check off.
+- About: the uptime reads "5 h 52 min" / "2 d 7 h" instead of "351.9 min".
+- Model library: two tags of the same model (e.g. `x:8b` and `x:latest`) are counted once and marked "same files as …"; usage of either tag counts for both.
+- Services: a client that is only an IP address gets a hint (admins: a link) to name it under Admin > Plugins > Usage.
+- Security: the API description moved from the public `/openapi.json` to `/api/openapi.json` (signed-in users only).
+- Security: `/.well-known/security.txt` (RFC 9116) points to GitHub private vulnerability reporting and SECURITY.md.
+- Security: the metering proxy normalises the path before its checks, so `api//pull`, `API/Pull` or `x/../api/pull` can no longer slip past the block on management endpoints; a bad Content-Length gives 400 instead of 500; the client name header is cleaned.
+- Security: history and usage endpoints reject a negative, endless or non-numeric time span; plugin settings of type JSON are capped at 100 KB.
+- Installer: a new install asks for the name of the first admin (default `admin` only without a terminal or when nothing is typed).
+- Installer: checks like `ufw status | grep -q` no longer race with `pipefail` (shellcheck clean).
+
 ## 0.4.1
 
 Review of 0.4.0 (bugfixes and security, no new features):

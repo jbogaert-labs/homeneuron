@@ -10,7 +10,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends
 
-from ..context import Context, User, ctx, current_user
+from ..context import Context, Hours, User, ctx, current_user
 from . import Plugin
 
 GPU_FIELDS = "index,uuid,name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw,power.limit"
@@ -226,7 +226,7 @@ class GpuPlugin(Plugin):
             return snap
 
         @r.get("/history")
-        def history(hours: float = 24, _: User = Depends(current_user), c: Context = Depends(ctx)):
+        def history(hours: Hours = 24, _: User = Depends(current_user), c: Context = Depends(ctx)):
             now = time.time()
             return c.db.series("gpu.", now - hours * 3600, now)
 

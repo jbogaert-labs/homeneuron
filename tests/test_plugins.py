@@ -463,6 +463,10 @@ def test_proxy_tokens_long_answer_and_manage_block(admin):
     with TestClient(proxy) as pc:
         assert pc.request("DELETE", "/api/delete", json={"model": "x"}).status_code == 403
         assert pc.post("/api/pull", json={"model": "x"}).status_code == 403
+        for sneaky in ("/api//pull", "/API/Pull", "/x/../api/pull", "/api/./delete", "/api%2Fpull"):
+            assert pc.post(sneaky, json={"model": "x"}).status_code == 403, sneaky
+    assert admin.get("/api/p/usage/summary?hours=nan").status_code == 422
+    assert admin.get("/api/p/usage/summary?hours=-5").status_code == 422
 
 
 def test_keep_alive_forever_is_a_number(admin, fake_ollama):

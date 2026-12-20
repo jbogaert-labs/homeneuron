@@ -39,7 +39,7 @@ TO=""
 finish() {
   local rc=$?
   rm -rf "$TMP"; rm -f "$TRIGGER"
-  if [[ $rc -eq 0 ]]; then status done "" "$TO"; else log "Update failed (exit $rc)."; status failed "exit $rc" "$TO"; fi
+  if [[ $rc -eq 0 ]]; then status "done" "" "$TO"; else log "Update failed (exit $rc)."; status failed "exit $rc" "$TO"; fi
 }
 trap finish EXIT
 

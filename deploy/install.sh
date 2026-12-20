@@ -92,7 +92,7 @@ health() {
 port_busy() {
   # Something other than Lokale AI already listens on the port.
   systemctl is-active --quiet lokale-ai.service 2>/dev/null && return 1
-  if command -v ss >/dev/null; then ss -Hltn "sport = :$1" 2>/dev/null | grep -q .; return $?; fi
+  if command -v ss >/dev/null; then grep -q . <<<"$(ss -Hltn "sport = :$1" 2>/dev/null)"; return $?; fi
   return 1
 }
 
@@ -105,7 +105,7 @@ start_service() {
   systemctl restart lokale-ai-update.path || true
   if ! health; then
     # Some containers (unprivileged LXC without nesting) refuse systemd sandboxing (status 226/NAMESPACE).
-    if systemctl status lokale-ai.service 2>/dev/null | grep -q "226/NAMESPACE"; then
+    if grep -q "226/NAMESPACE" <<<"$(systemctl status lokale-ai.service 2>/dev/null)"; then
       say "$(t "Container refuses sandboxing; using a lighter unit (drop-in)." "Container weigert sandboxing; lichtere unit gebruikt (drop-in).")"
       mkdir -p /etc/systemd/system/lokale-ai.service.d
       cat > /etc/systemd/system/lokale-ai.service.d/10-container.conf <<'EOF'
@@ -135,7 +135,7 @@ if [[ $ACTION == uninstall ]]; then
   systemctl daemon-reload
   rm -rf "$PREFIX"
   if command -v ufw >/dev/null; then
-    while ufw status numbered 2>/dev/null | grep -q "# lokale-ai"; do
+    while grep -q "# lokale-ai" <<<"$(ufw status numbered 2>/dev/null)"; do
       n="$(ufw status numbered | grep "# lokale-ai" | head -1 | sed -E 's/^\[ *([0-9]+)\].*/\1/')"
       ufw --force delete "$n" >/dev/null || break
     done
@@ -276,9 +276,9 @@ if [[ $FIRST == 1 ]]; then
 fi
 
 # Host firewall: if ufw is active, allow the web port from private networks only (once).
-if [[ $FIREWALL == 1 ]] && command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
+if [[ $FIREWALL == 1 ]] && command -v ufw >/dev/null && grep -q "Status: active" <<<"$(ufw status 2>/dev/null)"; then
   LPORT="$(grep -E '^LAI_PORT=' "$ENVF" | cut -d= -f2)"
-  if ! ufw status | grep -qE "^${LPORT:-8095}/tcp .*ALLOW"; then
+  if ! grep -qE "^${LPORT:-8095}/tcp .*ALLOW" <<<"$(ufw status)"; then
     for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
       ufw allow proto tcp from "$net" to any port "${LPORT:-8095}" comment lokale-ai >/dev/null
     done
