@@ -81,6 +81,21 @@ function errText(e) {
   return d || String(e);
 }
 
+// A new password in a dialog (a password field, never shown in clear like prompt() does).
+function askPassword(message) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.innerHTML = `<form method="dialog"><p>${esc(message)}</p><input type="password" name="p" minlength="10" maxlength="256" autocomplete="new-password" required><div class="row"><span class="spacer"></span><button type="button" data-x="no">${esc(t('cancel'))}</button><button class="primary" data-x="yes">${esc(t('save'))}</button></div></form>`;
+    document.body.append(d);
+    const f = $('form', d);
+    const done = (v) => { d.close(); d.remove(); resolve(v); };
+    $('[data-x=no]', d).addEventListener('click', () => done(null));
+    f.addEventListener('submit', (ev) => { ev.preventDefault(); done(f.p.value); });
+    d.addEventListener('cancel', () => { d.remove(); resolve(null); });
+    d.showModal(); f.p.focus();
+  });
+}
+
 function confirmTyped(message, expected) {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
@@ -331,7 +346,7 @@ async function adminPage() {
     const act = async (fn) => { try { await fn(); drawUsers(); } catch (err) { toast(errText(err)); drawUsers(); } };
     ub.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.del]; if (await confirmTyped(t('delete_user_confirm'), u.username)) await api(`/api/users/${u.id}`, { method: 'DELETE' }); })));
     ub.querySelectorAll('[data-mfa]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.mfa]; if (await confirmTyped(t('reset_mfa_confirm'), u.username)) { await api(`/api/users/${u.id}/reset-mfa`, { body: {} }); toast(t('saved')); } })));
-    ub.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.pw]; const pw = prompt(t('reset_password_prompt', { name: u.username })); if (pw) { await api(`/api/users/${u.id}/password`, { body: { password: pw } }); toast(t('saved')); } })));
+    ub.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.pw]; const pw = await askPassword(t('reset_password_prompt', { name: u.username })); if (pw) { await api(`/api/users/${u.id}/password`, { body: { password: pw } }); toast(t('saved')); } })));
     ub.querySelectorAll('[data-role]').forEach((sel) => (sel.onchange = () => act(async () => { const u = users[+sel.dataset.role]; await api(`/api/users/${u.id}/role`, { body: { role: sel.value } }); toast(t('saved')); })));
     $('form', ub).onsubmit = async (e) => { e.preventDefault(); try { await api('/api/users', { body: { username: e.target.u.value, password: e.target.p.value, role: e.target.r.value } }); drawUsers(); } catch (err) { toast(errText(err)); } };
   };
