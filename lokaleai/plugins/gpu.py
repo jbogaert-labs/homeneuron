@@ -70,9 +70,10 @@ def describe_pid(pid: int, labels: dict[str, str]) -> str:
         cgroup = Path(f"/proc/{pid}/cgroup").read_text()
     except OSError:
         cgroup = ""
-    for pattern, label in (labels or {}).items():
+    for pattern, label in list((labels or {}).items())[:50]:
         try:
-            if re.search(pattern, cmd) or re.search(pattern, cgroup):
+            # Admin-written patterns run on short, bounded inputs.
+            if re.search(str(pattern)[:200], cmd[:1000]) or re.search(str(pattern)[:200], cgroup[:2000]):
                 return label
         except re.error:
             continue
@@ -82,7 +83,8 @@ def describe_pid(pid: int, labels: dict[str, str]) -> str:
     m = re.search(r"docker[-/]([0-9a-f]{12})", cgroup)
     if m:
         return f"container {m.group(1)}"
-    return cmd[:80]
+    # Only the program name: arguments can hold paths, tokens or other users' details.
+    return Path(cmd.split(" ", 1)[0]).name[:40] if cmd else ""
 
 
 async def ollama_has_models(c) -> bool:

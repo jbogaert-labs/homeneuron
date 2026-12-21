@@ -5,18 +5,39 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
+import os
 import secrets
 import sqlite3
 import threading
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from .context import SESSION_COOKIE, Context, User, client_ip, ctx, current_user, optional_user, require_admin
-from .security import hash_password, new_totp_secret, token_hash, totp_counter, totp_uri, verify_password
+from .context import (
+    Context,
+    User,
+    client_ip,
+    ctx,
+    current_user,
+    optional_user,
+    require_admin,
+    session_cookie,
+    session_cookie_name,
+)
+from .security import (
+    hash_password,
+    needs_rehash,
+    new_totp_secret,
+    seal,
+    token_hash,
+    totp_counter,
+    totp_uri,
+    unseal,
+    verify_password,
+)
 
 log = logging.getLogger("lokaleai.auth")
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -61,11 +82,28 @@ def _fail(*keys: str) -> None:
             _FAILS.setdefault(key, []).append(now)
 
 
+def _seed(c: Context, row) -> str | None:
+    """The user's TOTP seed, unsealed. None when it cannot be read (e.g. LAI_SECRET_KEY changed)."""
+    try:
+        return unseal(row["totp_secret"], c.settings.secret_key)
+    except (ValueError, TypeError):
+        log.error("MFA seed of a user cannot be unsealed: check LAI_SECRET_KEY (or reset MFA with the admin CLI)")
+        return None
+
+
+def seal_plain_seeds(c: Context) -> None:
+    """Seal MFA seeds stored by older versions once a key is set."""
+    if not c.settings.secret_key:
+        return
+    for r in c.db.all("SELECT id,totp_secret FROM users WHERE totp_secret IS NOT NULL AND totp_secret NOT LIKE 'enc1:%'"):
+        c.db.execute("UPDATE users SET totp_secret=? WHERE id=?", (seal(r["totp_secret"], c.settings.secret_key), r["id"]))
+
+
 def bootstrap_admin(c: Context) -> None:
     s = c.settings
     if s.admin_user and s.admin_password and not c.db.one("SELECT 1 FROM users LIMIT 1"):
         c.db.execute(
-            "INSERT INTO users(username,pw_hash,role,created) VALUES(?,?,?,?)",
+            "INSERT INTO users(username,pw_hash,role,created,must_change_pw) VALUES(?,?,?,?,1)",
             (_norm(s.admin_user), hash_password(s.admin_password), "admin", time.time()),
         )
         c.db.audit("system", "bootstrap_admin", {"username": s.admin_user})
@@ -91,7 +129,11 @@ def ensure_setup_token(c: Context) -> str | None:
             f.write_text(token + "\n")
             f.chmod(0o600)
         c.state["setup_token"] = token
-    log.warning("No users yet. Setup token for the first admin: %s (also in %s)", token, f)
+    if os.environ.get("INVOCATION_ID"):
+        # Under systemd the journal is readable by more than root: only say where the token is.
+        log.warning("No users yet. The setup token for the first admin is in %s", f)
+    else:  # e.g. Docker: `docker logs` is the usual way to read it
+        log.warning("No users yet. Setup token for the first admin: %s (also in %s)", token, f)
     return token
 
 
@@ -102,7 +144,7 @@ def _new_session(c: Context, response: Response, user_id: int, mfa_ok: bool) -> 
         "INSERT INTO sessions(token,user_id,expires,mfa_ok) VALUES(?,?,?,?)", (token_hash(token), user_id, expires, int(mfa_ok))
     )
     response.set_cookie(
-        SESSION_COOKIE,
+        session_cookie_name(c.settings),
         token,
         max_age=c.settings.session_hours * 3600,
         httponly=True,
@@ -113,7 +155,7 @@ def _new_session(c: Context, response: Response, user_id: int, mfa_ok: bool) -> 
 
 
 def _session_hash(request: Request) -> str:
-    return token_hash(request.cookies.get(SESSION_COOKIE) or "")
+    return token_hash(session_cookie(request) or "")
 
 
 class LoginIn(BaseModel):
@@ -160,7 +202,7 @@ def setup(body: SetupIn, request: Request, response: Response, c: Context = Depe
         if c.db.one("SELECT 1 FROM users LIMIT 1"):
             raise HTTPException(409, "already_set_up")
         want = c.state.get("setup_token")
-        if want and not secrets.compare_digest(body.token.strip(), want):
+        if want and not secrets.compare_digest(body.token.strip().encode()[:200], want.encode()):
             _fail(f"ip:{client_ip(request)}")
             raise HTTPException(403, "bad_setup_token")
         username = _norm(body.username)
@@ -196,6 +238,8 @@ def login(body: LoginIn, request: Request, response: Response, c: Context = Depe
         _fail(ip_key, f"{ip}:{username.lower()}", acct_key)
         c.db.audit(username[:64], "login_failed", {"ip": ip})
         raise HTTPException(401, "invalid_credentials")
+    if needs_rehash(row["pw_hash"]):  # older, cheaper hash: upgrade it now that the password is known
+        c.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(body.password), row["id"]))
     _new_session(c, response, row["id"], mfa_ok=not row["totp_enabled"])
     c.db.audit(username, "login", {"ip": ip})
     return {"mfa_required": bool(row["totp_enabled"])}
@@ -210,7 +254,8 @@ def mfa(body: CodeIn, request: Request, c: Context = Depends(ctx)):
     if _rate_limited(key):
         raise HTTPException(429, "too_many_attempts")
     row = c.db.one("SELECT totp_secret,totp_last FROM users WHERE id=?", (user.id,))
-    step = totp_counter(row["totp_secret"], body.code, after=row["totp_last"] or 0) if row and row["totp_secret"] else None
+    seed = _seed(c, row) if row and row["totp_secret"] else None
+    step = totp_counter(seed, body.code, after=row["totp_last"] or 0) if seed else None
     if step is None:
         _fail(key)
         c.db.audit(user.username, "mfa_failed", {"ip": client_ip(request)})
@@ -223,15 +268,17 @@ def mfa(body: CodeIn, request: Request, c: Context = Depends(ctx)):
 @router.post("/logout")
 def logout(request: Request, response: Response, c: Context = Depends(ctx)):
     c.db.execute("DELETE FROM sessions WHERE token=?", (_session_hash(request),))
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(session_cookie_name(c.settings), path="/", secure=c.settings.secure_cookies)
     return {"ok": True}
 
 
 @router.post("/logout-all")
 def logout_all(request: Request, response: Response, user: User = Depends(current_user), c: Context = Depends(ctx)):
     c.db.execute("DELETE FROM sessions WHERE user_id=?", (user.id,))
+    # "Sign out everywhere" is the answer to a stolen session: an SSO link made with it must not survive.
+    _drop_oidc_link(c, user, "logout_all")
     c.db.audit(user.username, "logout_all")
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(session_cookie_name(c.settings), path="/", secure=c.settings.secure_cookies)
     return {"ok": True}
 
 
@@ -247,9 +294,8 @@ def _check_password(c: Context, user: User, password: str) -> None:
 
 @router.post("/totp/begin")
 def totp_begin(body: ReauthIn | None = None, user: User = Depends(current_user), c: Context = Depends(ctx)):
-    if user.totp_enabled:
-        # Replacing an existing authenticator needs the password: a stolen session alone is not enough.
-        _check_password(c, user, (body or ReauthIn()).password)
+    # Setting up or replacing an authenticator needs the password: a stolen session alone is not enough.
+    _check_password(c, user, (body or ReauthIn()).password)
     secret = new_totp_secret()
     c.state.setdefault("totp_pending", {})[user.id] = (secret, time.time())
     return {"secret": secret, "uri": totp_uri(secret, user.username)}
@@ -261,7 +307,10 @@ def totp_confirm(body: CodeIn, request: Request, user: User = Depends(current_us
     step = totp_counter(pending[0], body.code) if pending and time.time() - pending[1] <= 600 else None
     if step is None:
         raise HTTPException(400, "invalid_code")
-    c.db.execute("UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?", (pending[0], step, user.id))
+    c.db.execute(
+        "UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?",
+        (seal(pending[0], c.settings.secret_key), step, user.id),
+    )
     c.db.execute("UPDATE sessions SET mfa_ok=1 WHERE token=?", (_session_hash(request),))
     c.db.audit(user.username, "totp_enabled")
     return {"ok": True}
@@ -275,11 +324,24 @@ class PasswordIn(BaseModel):
 @router.post("/password")
 def change_password(body: PasswordIn, request: Request, user: User = Depends(current_user), c: Context = Depends(ctx)):
     _check_password(c, user, body.current)
-    c.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(body.new), user.id))
+    if secrets.compare_digest(body.new, body.current):
+        raise HTTPException(400, "password_unchanged")
+    c.db.execute("UPDATE users SET pw_hash=?, must_change_pw=0 WHERE id=?", (hash_password(body.new), user.id))
     # Other sessions (another browser, a stolen cookie) end with the old password.
     c.db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, _session_hash(request)))
+    unlinked = _drop_oidc_link(c, user, "password_changed")
     c.db.audit(user.username, "password_changed")
-    return {"ok": True}
+    return {"ok": True, "oidc_unlinked": unlinked}
+
+
+def _drop_oidc_link(c: Context, user: User, why: str) -> bool:
+    """Remove the SSO link (it may have been made with a stolen session). Linking again needs the password."""
+    row = c.db.one("SELECT oidc_sub FROM users WHERE id=?", (user.id,))
+    if not row or not row["oidc_sub"]:
+        return False
+    c.db.execute("UPDATE users SET oidc_sub=NULL WHERE id=?", (user.id,))
+    c.db.audit(user.username, "oidc_unlinked", {"reason": why})
+    return True
 
 
 # ---------------------------------------------------------------- OIDC ----
@@ -287,22 +349,68 @@ async def _oidc_meta(c: Context) -> dict:
     meta = c.state.get("oidc_meta")
     if meta and time.time() - meta["_at"] < 3600:
         return meta
-    url = c.settings.oidc_issuer.rstrip("/") + "/.well-known/openid-configuration"
-    r = await c.http.get(url, timeout=10)
+    issuer = c.settings.oidc_issuer.rstrip("/")
+    if not _secure_url(issuer):
+        raise ValueError("OIDC issuer must use https")
+    r = await c.http.get(issuer + "/.well-known/openid-configuration", timeout=10)
     r.raise_for_status()
     meta = r.json()
     if not isinstance(meta, dict) or not all(
-        k in meta for k in ("authorization_endpoint", "token_endpoint", "userinfo_endpoint")
+        isinstance(meta.get(k), str) for k in ("authorization_endpoint", "token_endpoint", "userinfo_endpoint")
     ):
         raise ValueError("incomplete OIDC metadata")
+    if str(meta.get("issuer", "")).rstrip("/") != issuer:
+        raise ValueError("OIDC issuer in the metadata does not match LAI_OIDC_ISSUER")
+    if not all(_secure_url(meta[k]) for k in ("authorization_endpoint", "token_endpoint", "userinfo_endpoint")):
+        raise ValueError("OIDC endpoints must use https")
     meta["_at"] = time.time()
     c.state["oidc_meta"] = meta
     return meta
 
 
+def _secure_url(url: str) -> bool:
+    """https, or plain http to this machine only (a local identity provider for tests)."""
+    u = urlparse(url)
+    return u.scheme == "https" or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1"))
+
+
 def _redirect_uri(request: Request, c: Context) -> str:
+    # Never derived from the Host header when a public URL is set (it always should be with SSO on).
     base = c.settings.public_url.rstrip("/") or str(request.base_url).rstrip("/")
     return base + "/api/auth/oidc/callback"
+
+
+MAX_PENDING = 200
+
+
+class LinkIn(BaseModel):
+    password: str = Field(default="", max_length=256)
+    code: str = Field(default="", max_length=12)
+
+
+@router.post("/oidc/link")
+def oidc_link(body: LinkIn, request: Request, user: User = Depends(current_user), c: Context = Depends(ctx)):
+    """Step 1 of linking SSO: a POST (CSRF header) with the password, and the MFA code when MFA is on.
+    Returns a one-time start URL for this browser. An existing link is never overwritten."""
+    if not c.settings.oidc_enabled:
+        raise HTTPException(404, "oidc_disabled")
+    row = c.db.one("SELECT oidc_sub,totp_secret,totp_enabled,totp_last FROM users WHERE id=?", (user.id,))
+    if row and row["oidc_sub"]:
+        raise HTTPException(409, "oidc_already_linked")
+    _check_password(c, user, body.password)
+    if row and row["totp_enabled"]:
+        seed = _seed(c, row)
+        step = totp_counter(seed, body.code, after=row["totp_last"] or 0) if seed else None
+        if step is None:
+            _fail(f"reauth:{user.id}")
+            raise HTTPException(400, "invalid_code")
+        c.db.execute("UPDATE users SET totp_last=? WHERE id=?", (step, user.id))
+    ticket = secrets.token_urlsafe(24)
+    tickets = c.state.setdefault("oidc_link_tickets", {})
+    for k in [k for k, v in tickets.items() if time.time() - v[1] > 120]:
+        tickets.pop(k, None)
+    tickets[ticket] = (user.id, time.time(), _session_hash(request))
+    return {"url": "/api/auth/oidc/start?" + urlencode({"ticket": ticket})}
 
 
 def _login_error(code: str) -> RedirectResponse:
@@ -312,10 +420,22 @@ def _login_error(code: str) -> RedirectResponse:
 
 
 @router.get("/oidc/start")
-async def oidc_start(request: Request, link: int = 0, c: Context = Depends(ctx)):
+async def oidc_start(request: Request, ticket: str = "", c: Context = Depends(ctx)):
     if not c.settings.oidc_enabled:
         raise HTTPException(404, "oidc_disabled")
-    link_user = current_user(request) if link else None
+    link_user = None
+    if ticket:
+        # Linking only with a fresh ticket from POST /oidc/link, used once, by the same session that asked for it.
+        t = c.state.get("oidc_link_tickets", {}).pop(ticket, None)
+        link_user = optional_user(request)
+        if (
+            not t
+            or time.time() - t[1] > 120
+            or link_user is None
+            or link_user.id != t[0]
+            or not secrets.compare_digest(t[2], _session_hash(request))
+        ):
+            return RedirectResponse("/#/account?error=oidc_state")
     try:
         meta = await _oidc_meta(c)
     except Exception as exc:  # noqa: BLE001
@@ -327,6 +447,8 @@ async def oidc_start(request: Request, link: int = 0, c: Context = Depends(ctx))
     pend = c.state.setdefault("oidc_pending", {})
     for k in [k for k, v in pend.items() if time.time() - v["at"] > 600]:
         pend.pop(k, None)
+    while len(pend) >= MAX_PENDING:  # bounded: drop the oldest
+        pend.pop(next(iter(pend)))
     pend[state] = {"verifier": verifier, "at": time.time(), "link_user": link_user.id if link_user else None}
     params = {
         "response_type": "code",
@@ -381,7 +503,9 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
         if user is None or user.id != pend["link_user"]:
             return _login_error("oidc_state")
         try:
-            c.db.execute("UPDATE users SET oidc_sub=? WHERE id=?", (str(sub), user.id))
+            cur = c.db.execute("UPDATE users SET oidc_sub=? WHERE id=? AND oidc_sub IS NULL", (str(sub), user.id))
+            if getattr(cur, "rowcount", 1) == 0:
+                raise sqlite3.IntegrityError("already linked")
         except sqlite3.IntegrityError:
             resp = RedirectResponse("/#/account?error=oidc_in_use")
             resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
@@ -390,12 +514,14 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
         resp = RedirectResponse("/#/account?linked=1")
         resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
         return resp
-    row = c.db.one("SELECT id,username FROM users WHERE oidc_sub=?", (str(sub),))
+    row = c.db.one("SELECT id,username,totp_enabled FROM users WHERE oidc_sub=?", (str(sub),))
     if row is None:
         return _login_error("oidc_not_linked")
     resp = RedirectResponse("/#/")
     resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
-    _new_session(c, resp, row["id"], mfa_ok=True)
+    # SSO counts as one factor: an account with MFA still enters its code, unless the operator chose to trust
+    # the identity provider's own MFA (LAI_OIDC_TRUST_MFA=1).
+    _new_session(c, resp, row["id"], mfa_ok=not row["totp_enabled"] or c.settings.oidc_trust_mfa)
     c.db.audit(row["username"], "login_oidc", {"ip": client_ip(request)})
     return resp
 
@@ -442,7 +568,8 @@ def list_users(admin: User = Depends(require_admin), c: Context = Depends(ctx)):
 @users_router.post("")
 def add_user(body: NewUserIn, admin: User = Depends(require_admin), c: Context = Depends(ctx)):
     username = _norm(body.username)
-    if c.db.one("SELECT 1 FROM users WHERE username=?", (username,)):
+    # "Admin" and "admin" would be two accounts that look the same in the audit log: one is enough.
+    if c.db.one("SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (username,)):
         raise HTTPException(409, "user_exists")
     c.db.execute(
         "INSERT INTO users(username,pw_hash,role,created) VALUES(?,?,?,?)",
@@ -490,7 +617,7 @@ def reset_password(user_id: int, body: ResetPasswordIn, admin: User = Depends(re
     if user_id == admin.id:
         raise HTTPException(400, "cannot_reset_self")
     row = _target(c, user_id)
-    c.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(body.password), user_id))
+    c.db.execute("UPDATE users SET pw_hash=?, must_change_pw=1 WHERE id=?", (hash_password(body.password), user_id))
     c.db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
     c.db.audit(admin.username, "user_password_reset", {"username": row["username"]})
     return {"ok": True}

@@ -81,6 +81,21 @@ function errText(e) {
   return d || String(e);
 }
 
+// A new password in a dialog (a password field, never shown in clear like prompt() does).
+function askPassword(message) {
+  return new Promise((resolve) => {
+    const d = document.createElement('dialog');
+    d.innerHTML = `<form method="dialog"><p>${esc(message)}</p><input type="password" name="p" minlength="10" maxlength="256" autocomplete="new-password" required><div class="row"><span class="spacer"></span><button type="button" data-x="no">${esc(t('cancel'))}</button><button class="primary" data-x="yes">${esc(t('save'))}</button></div></form>`;
+    document.body.append(d);
+    const f = $('form', d);
+    const done = (v) => { d.close(); d.remove(); resolve(v); };
+    $('[data-x=no]', d).addEventListener('click', () => done(null));
+    f.addEventListener('submit', (ev) => { ev.preventDefault(); done(f.p.value); });
+    d.addEventListener('cancel', () => { d.remove(); resolve(null); });
+    d.showModal(); f.p.focus();
+  });
+}
+
 function confirmTyped(message, expected) {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
@@ -243,10 +258,11 @@ async function accountPage() {
   const u = state.user; const s = state.authStatus;
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   main.innerHTML = `<h1>${esc(t('account'))}</h1>
+  ${u.must_change_pw ? `<p class="card warn">${esc(t('must_change_pw'))}</p>` : ''}
   ${qs.get('error') ? `<p class="card warn">${esc(t('err.' + qs.get('error')))}</p>` : ''}
   <div class="card"><h2>${esc(t('mfa_title'))}</h2><p>${u.totp_enabled ? `<span class="dot ok"></span>${esc(t('mfa_on'))}` : `<span class="dot warn"></span>${esc(t('mfa_off'))}`}</p><div id="totp"></div></div>
   <div class="card"><h2>${esc(t('password'))}</h2><form id="pw" class="row"><input name="c" type="password" placeholder="${esc(t('current_password'))}" autocomplete="current-password" required><input name="n" type="password" minlength="10" placeholder="${esc(t('new_password'))}" autocomplete="new-password" required><input name="n2" type="password" minlength="10" placeholder="${esc(t('password_repeat'))}" autocomplete="new-password" required><button>${esc(t('save'))}</button></form><p><button id="all">${esc(t('logout_all'))}</button></p></div>
-  ${s.oidc.enabled ? `<div class="card"><h2>${esc(s.oidc.label)}</h2><p class="muted">${esc(t('oidc_text'))}</p>${u.oidc_linked ? `<p><span class="dot ok"></span>${esc(t('oidc_linked'))} <button id="unlink">${esc(t('unlink'))}</button></p>` : `<a class="btn" href="/api/auth/oidc/start?link=1">${esc(t('oidc_link'))}</a>`}</div>` : ''}`;
+  ${s.oidc.enabled ? `<div class="card"><h2>${esc(s.oidc.label)}</h2><p class="muted">${esc(t('oidc_text'))}</p>${u.oidc_linked ? `<p><span class="dot ok"></span>${esc(t('oidc_linked'))} <button id="unlink">${esc(t('unlink'))}</button></p>` : `<details><summary>${esc(t('oidc_link'))}</summary><p class="muted">${esc(t('oidc_link_hint'))}</p><form id="lnk" class="row"><input name="p" type="password" autocomplete="current-password" placeholder="${esc(t('current_password'))}" required>${u.totp_enabled ? `<input name="c" inputmode="numeric" autocomplete="one-time-code" placeholder="${esc(t('mfa_code'))}" required>` : ''}<button class="primary">${esc(t('oidc_link'))}</button></form><div class="err"></div></details>`}</div>` : ''}`;
   const box = $('#totp', main);
   const begin = async (password) => {
     const r = await api('/api/auth/totp/begin', { body: { password: password || '' } });
@@ -254,8 +270,8 @@ async function accountPage() {
     $('form', box).onsubmit = async (e) => { e.preventDefault(); try { await api('/api/auth/totp/confirm', { body: { code: e.target.c.value } }); toast(t('mfa_on')); await start(); } catch (err) { $('.err', box).textContent = errText(err); } };
   };
   if (!u.totp_enabled) {
-    box.innerHTML = `<button class="primary">${esc(t('mfa_setup'))}</button>`;
-    box.firstElementChild.onclick = () => begin('').catch((err) => toast(errText(err)));
+    box.innerHTML = `<form class="row"><input name="p" type="password" autocomplete="current-password" placeholder="${esc(t('current_password'))}" required><button class="primary">${esc(t('mfa_setup'))}</button></form><div class="err"></div>`;
+    $('form', box).onsubmit = async (e) => { e.preventDefault(); try { await begin(e.target.p.value); } catch (err) { $('.err', box).textContent = errText(err); } };
   } else {
     box.innerHTML = `<details><summary>${esc(t('mfa_reset'))}</summary><p class="muted">${esc(t('mfa_reset_hint'))}</p><form class="row"><input name="p" type="password" autocomplete="current-password" placeholder="${esc(t('current_password'))}" required><button>${esc(t('mfa_reset'))}</button></form><div class="err"></div></details>`;
     $('form', box).onsubmit = async (e) => { e.preventDefault(); try { await begin(e.target.p.value); } catch (err) { $('.err', box).textContent = errText(err); } };
@@ -264,9 +280,11 @@ async function accountPage() {
     e.preventDefault();
     const f = e.target;
     if (f.n.value !== f.n2.value) { toast(t('err.password_mismatch')); return; }
-    try { await api('/api/auth/password', { body: { current: f.c.value, new: f.n.value } }); toast(t('saved')); f.reset(); } catch (err) { toast(errText(err)); }
+    try { const r = await api('/api/auth/password', { body: { current: f.c.value, new: f.n.value } }); toast(t(r.oidc_unlinked ? 'oidc_unlinked_pw' : 'saved')); f.reset(); if (r.oidc_unlinked || u.must_change_pw) await start(); } catch (err) { toast(errText(err)); }
   };
   $('#all', main).onclick = async () => { await api('/api/auth/logout-all', { body: {}, quiet: true }).catch(() => {}); state.user = null; location.hash = '#/login'; start(false); };
+  const lnk = $('#lnk', main);
+  if (lnk) lnk.onsubmit = async (e) => { e.preventDefault(); try { const r = await api('/api/auth/oidc/link', { body: { password: e.target.p.value, code: e.target.c ? e.target.c.value : '' } }); location.href = r.url; } catch (err) { $('.err', lnk.parentElement).textContent = errText(err); } };
   const un = $('#unlink', main); if (un) un.onclick = async () => { await api('/api/auth/oidc/unlink', { body: {} }); await start(); };
 }
 
@@ -328,7 +346,7 @@ async function adminPage() {
     const act = async (fn) => { try { await fn(); drawUsers(); } catch (err) { toast(errText(err)); drawUsers(); } };
     ub.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.del]; if (await confirmTyped(t('delete_user_confirm'), u.username)) await api(`/api/users/${u.id}`, { method: 'DELETE' }); })));
     ub.querySelectorAll('[data-mfa]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.mfa]; if (await confirmTyped(t('reset_mfa_confirm'), u.username)) { await api(`/api/users/${u.id}/reset-mfa`, { body: {} }); toast(t('saved')); } })));
-    ub.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.pw]; const pw = prompt(t('reset_password_prompt', { name: u.username })); if (pw) { await api(`/api/users/${u.id}/password`, { body: { password: pw } }); toast(t('saved')); } })));
+    ub.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.pw]; const pw = await askPassword(t('reset_password_prompt', { name: u.username })); if (pw) { await api(`/api/users/${u.id}/password`, { body: { password: pw } }); toast(t('saved')); } })));
     ub.querySelectorAll('[data-role]').forEach((sel) => (sel.onchange = () => act(async () => { const u = users[+sel.dataset.role]; await api(`/api/users/${u.id}/role`, { body: { role: sel.value } }); toast(t('saved')); })));
     $('form', ub).onsubmit = async (e) => { e.preventDefault(); try { await api('/api/users', { body: { username: e.target.u.value, password: e.target.p.value, role: e.target.r.value } }); drawUsers(); } catch (err) { toast(errText(err)); } };
   };
@@ -495,7 +513,10 @@ async function start(navigate = true) {
   state.authStatus = await api('/api/auth/status', { quiet: true });
   state.user = state.authStatus.user;
   state.version = state.authStatus.version || '';
-  if (state.user) {
+  if (state.user?.must_change_pw) {
+    state.plugins = [];
+    if (!location.hash.startsWith('#/account')) location.hash = '#/account';
+  } else if (state.user) {
     state.plugins = (await api('/api/plugins')).plugins;
     if (navigate && location.hash.startsWith('#/login')) location.hash = '#/';
   }

@@ -16,8 +16,16 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   await p.fill('input[name=u]', 'admin');
   await p.fill('input[name=p]', 'een-lang-wachtwoord');
   await p.click('button.primary');
-  await p.waitForSelector('nav, #nav:not([hidden])');
+  // The installer's password must be replaced first: the app opens the account page by itself.
+  await p.waitForSelector('#pw');
+  await p.fill('#pw input[name=c]', 'een-lang-wachtwoord');
+  await p.fill('#pw input[name=n]', 'een-nieuw-wachtwoord');
+  await p.fill('#pw input[name=n2]', 'een-nieuw-wachtwoord');
+  await p.click('#pw button');
+  await p.waitForTimeout(800);
   await p.goto(BASE + '/#/account');
+  await p.waitForSelector('#totp input[name=p]');
+  await p.fill('#totp input[name=p]', 'een-nieuw-wachtwoord');
   await p.click('#totp button');
   await p.waitForSelector('#totp code');
   const secret = (await p.textContent('#totp code')).trim();

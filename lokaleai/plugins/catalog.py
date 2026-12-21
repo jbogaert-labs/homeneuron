@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import time
 from pathlib import Path
 
@@ -18,30 +17,26 @@ from pydantic import BaseModel, Field
 
 from ..context import Context, User, ctx, current_user, require_admin, setting_lock
 from ..helper import call as helper_call
-from ..helper import failure_text
+from ..helper import failure_text, value_ok
 from . import Plugin
 from .detect import listening_ports
 from .services import unit_active
 
 CATALOG_DIR = Path(__file__).resolve().parent.parent / "catalog"
-VALUE_RE = re.compile(r"^[A-Za-z0-9._:/@,+=-]{0,200}$")
-SECRET_RE = re.compile(r"^[A-Za-z0-9._:/@,+=~-]{0,512}$")
 
 
 def check_env(m: dict, given: dict[str, str], installed: dict | None = None) -> dict[str, str]:
     """Validate against the manifest. Returns only declared keys; secrets left empty keep their old value."""
     out = {}
     for var in m.get("env", []):
-        key, secret = var["key"], bool(var.get("secret"))
+        key = var["key"]
         if key in given:
             val = str(given[key])
         elif installed is not None:
             continue  # keep current value (helper reads it from .env)
         else:
             val = str(var.get("default", ""))
-        if not (SECRET_RE if secret else VALUE_RE).match(val):
-            raise HTTPException(400, f"bad_value:{key}")
-        if is_port_var(m, key) and not (val.isdigit() and 1 <= int(val) <= 65535):
+        if not value_ok({**var, **({"type": "port"} if is_port_var(m, key) else {})}, val, m.get("port_var")):
             raise HTTPException(400, f"bad_value:{key}")
         out[key] = val
     return out
@@ -201,10 +196,10 @@ class CatalogPlugin(Plugin):
         r = APIRouter(tags=["catalog"])
 
         @r.get("/list")
-        async def list_(_: User = Depends(current_user), c: Context = Depends(ctx)):
+        async def list_(user: User = Depends(current_user), c: Context = Depends(ctx)):
             jobs = c.state.get("catalog_jobs", {})
             ping = await helper_call(c.settings.helper_socket, {"op": "ping"}, timeout=5)
-            if ping.get("ok"):
+            if ping.get("ok") and user.is_admin:  # reconciling writes settings and asks the root helper
                 await self._reconcile(c, jobs)
             items = []
             ports = listening_ports()

@@ -5,6 +5,7 @@ services:
     network_mode: host
     environment:
       PORT: ${PORT}
+      HOST: ${BIND:-0.0.0.0}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL}
       OPENAI_API_KEY: ${OPENAI_API_KEY}
       WEBUI_AUTH: "true"

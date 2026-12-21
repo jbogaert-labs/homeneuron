@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     command: --voice ${VOICE}
     ports:
-      - "${PORT}:10200"
+      - "${BIND:-0.0.0.0}:${PORT}:10200"
     volumes:
       - data:/data
 volumes:

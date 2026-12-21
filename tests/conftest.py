@@ -60,6 +60,7 @@ def settings(tmp_path, fake_ollama, monkeypatch):
     # Tests never reach the internet: the model registry points at a closed local port.
     monkeypatch.setattr(models, "REGISTRY", "http://127.0.0.1:9")
     monkeypatch.setenv("LAI_UPDATE_DIR", str(tmp_path))
+    monkeypatch.setenv("LAI_SCRYPT_LOG2N", "14")  # fast hashes in tests; production uses 2^17
     s = Settings()
     s.data_dir = tmp_path
     s.ollama_url = fake_ollama[0]
@@ -95,7 +96,7 @@ def setup_admin(client, username="admin", password="correct horse battery"):
 def admin(client):
     r = setup_admin(client)
     assert r.status_code == 200
-    secret = client.post("/api/auth/totp/begin").json()["secret"]
+    secret = client.post("/api/auth/totp/begin", json={"password": "correct horse battery"}).json()["secret"]
     # The previous time step (still accepted): later logins can then use the current code (no replay).
     assert client.post("/api/auth/totp/confirm", json={"code": totp_now(secret, time.time() - 30)}).status_code == 200
     client.totp_secret = secret
@@ -121,7 +122,9 @@ def helper_env(tmp_path, monkeypatch):
     monkeypatch.setenv("LAI_SERVICES_DIR", str(tmp_path / "services"))
     monkeypatch.setenv("LAI_HELPER_SYSTEMCTL", str(tmp_path / "systemctl"))
     monkeypatch.setenv("LAI_HELPER_DOCKER", str(tmp_path / "docker"))
-    monkeypatch.setenv("LAI_HELPER_UNIT_ALLOW", str(tmp_path / "no-allowlist"))
+    (tmp_path / "units.allow").write_text("# test allow-list\ncomfyui.service\npentest-orchestrator.service\n")
+    monkeypatch.setenv("LAI_HELPER_UNIT_ALLOW", str(tmp_path / "units.allow"))
+    monkeypatch.setenv("LAI_HELPER_PROTECTED", str(tmp_path / "protected"))
     cfg = helper.Config()
     cfg.services.mkdir()
     server = helper.make_server(cfg)

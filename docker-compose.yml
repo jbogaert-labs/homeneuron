@@ -2,7 +2,8 @@
 # so per-client counts come from the metering proxy here.
 # First start: the setup token for the first admin is printed in `docker logs lokale-ai` (or set
 # LAI_ADMIN_USER / LAI_ADMIN_PASSWORD below). Update: docker compose pull && docker compose up -d.
-# The metering proxy forwards the Ollama API without a login: keep LAI_PROXY_HOST on a trusted network.
+# The metering proxy forwards the Ollama API. It listens on 127.0.0.1 unless LAI_PROXY_HOST says otherwise;
+# when you open it to the network, also set LAI_PROXY_KEY (clients send "Authorization: Bearer <key>").
 services:
   lokale-ai:
     image: ghcr.io/jbogaert-labs/lokale-ai:v0.4.0  # or :latest
@@ -12,7 +13,8 @@ services:
       LAI_OLLAMA_URL: http://127.0.0.1:11434
       LAI_PROXY_ENABLED: "1"
       LAI_OLLAMA_LOG_CMD: "true"
-      LAI_PROXY_HOST: "0.0.0.0"   # 127.0.0.1 = only apps on this machine
+      LAI_PROXY_HOST: "127.0.0.1"   # 0.0.0.0 = the whole network: then set LAI_PROXY_KEY too
+      # LAI_PROXY_KEY: a-long-random-key
       # LAI_ADMIN_USER: admin
       # LAI_ADMIN_PASSWORD: change-me-please
     volumes:

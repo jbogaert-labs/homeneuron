@@ -65,12 +65,14 @@ door naar Ollama. Laat een client naar die poort wijzen in plaats van 11434 en z
 geteld met model en tokens. Benoem clients per IP onder Beheer > Plugins > Gebruik, of laat ze een
 `X-Client-Name`-header meesturen. Zet clients één voor één over.
 
-> **De proxy heeft geen login.** Hij luistert op `LAI_PROXY_HOST` (standaard: zoals `LAI_HOST`) en geeft de
-> Ollama-API door aan iedereen die de poort bereikt. Gebruik `LAI_PROXY_HOST=127.0.0.1` als alleen apps op
-> deze machine hem gebruiken, of houd de poort op een vertrouwd netwerk (ufw wordt er niet voor geopend).
-> Endpoints die iets op schijf veranderen (`/api/pull`, `/api/delete`, `/api/create`, `/api/copy`,
-> `/api/push`, `/api/blobs`) worden geweigerd tenzij `LAI_PROXY_ALLOW_MANAGE=1`. `X-Client-Name` dient
-> alleen om te tellen: iedereen kan elke naam sturen.
+> **Wie de proxy mag gebruiken.** Hij luistert op `LAI_PROXY_HOST`, standaard `127.0.0.1` (alleen apps op
+> deze machine). Open je hem voor het netwerk met `LAI_PROXY_HOST=0.0.0.0`, zet dan ook `LAI_PROXY_KEY`:
+> clients sturen dan `Authorization: Bearer <sleutel>` (OpenAI-achtige clients hebben er een veld voor) of
+> `X-LAI-Proxy-Key`. ufw wordt er niet voor geopend. Zonder `LAI_PROXY_ALLOW_MANAGE=1` gaan alleen de
+> endpoints door die clients nodig hebben (`/api/generate`, `/api/chat`, `/api/embed(dings)`, `/api/tags`,
+> `/api/show`, `/api/ps`, `/api/version`, `/v1/...`); pull, delete, create, copy, push en blobs worden
+> geweigerd, net als gecodeerde paden. `X-Client-Name` telt alleen als het een van de namen is onder
+> Beheer > Plugins > Gebruik.
 
 ## Updates
 
@@ -110,8 +112,14 @@ netwerk eerst het beheerdersaccount kan claimen.
 Alle variabelen staan in de tabel in de [Engelse versie](install.md#settings-etclokale-aienv); de
 belangrijkste nieuwe: `LAI_PROXY_HOST`, `LAI_PROXY_ALLOW_MANAGE`, `LAI_FORWARDED_ALLOW_IPS`,
 `LAI_ISSUE_REPO`, `LAI_SPONSOR_URL`/`LAI_BMC_URL`, `LAI_SESSION_HOURS`. `LAI_UPDATE_REPO=off` zet de
-updatecheck uit. De root-helper weigert systeemunits (netwerk, SSH, firewall, VPN, opslag, …); voor een
-strikte lijst zet je de toegelaten units één per regel in `/etc/lokale-ai/units.allow`.
+updatecheck uit. Nieuw in 0.5.0: `LAI_SECRET_KEY` (verzegelt de MFA-sleutels in de database, de installer maakt hem),
+`LAI_OIDC_TRUST_MFA=1` (SSO-login slaat de eigen MFA over, alleen als je identiteitsprovider MFA afdwingt),
+`LAI_PROXY_KEY` en `LAI_FORWARDED_ALLOW_IPS` = het adres van je reverse proxy (`*` wordt genegeerd). De root-helper start, stopt en herstart alleen de units in
+`/etc/lokale-ai/units.allow` (één per regel, van root; de installer schrijft hem één keer met de diensten die
+de app al beheerde) en de units uit de meegeleverde catalogus zoals `ollama.service`. Systeemunits (netwerk,
+SSH, firewall, VPN, opslag, …) worden altijd geweigerd, net als elke unit met een woord uit
+`/etc/lokale-ai/protected` in de naam (standaard: pentest, orchestrator, aiverslag). Wil je een nieuwe dienst
+vanuit de webapp beheren, zet zijn unit dan als root in `units.allow`.
 
 ## Plugins
 

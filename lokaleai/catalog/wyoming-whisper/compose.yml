@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     command: --model ${MODEL} --language ${LANGUAGE}
     ports:
-      - "${PORT}:10300"
+      - "${BIND:-0.0.0.0}:${PORT}:10300"
     volumes:
       - data:/data
 volumes:

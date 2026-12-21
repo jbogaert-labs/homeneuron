@@ -62,11 +62,13 @@ everything to Ollama. Point a client at it instead of port 11434 and its request
 model and tokens. Name clients by IP under Admin > Plugins > Usage, or let them send an
 `X-Client-Name` header. Move clients one at a time.
 
-> **The proxy has no login.** It listens on `LAI_PROXY_HOST` (default: same as `LAI_HOST`) and passes the
-> Ollama API on to anyone who can reach that port. Use `LAI_PROXY_HOST=127.0.0.1` when only apps on this
-> machine use it, or keep the port on a trusted network (ufw is not opened for it). Endpoints that change
-> what is on disk (`/api/pull`, `/api/delete`, `/api/create`, `/api/copy`, `/api/push`, `/api/blobs`) are
-> refused unless `LAI_PROXY_ALLOW_MANAGE=1`. `X-Client-Name` is for counting only: anyone can send any name.
+> **Who can use the proxy.** It listens on `LAI_PROXY_HOST`, by default `127.0.0.1` (apps on this machine
+> only). To open it to the network set `LAI_PROXY_HOST=0.0.0.0` and also `LAI_PROXY_KEY`: clients then send
+> `Authorization: Bearer <key>` (OpenAI-style clients have a field for it) or `X-LAI-Proxy-Key`. ufw is not
+> opened for it. Without `LAI_PROXY_ALLOW_MANAGE=1` only the endpoints clients need are passed on
+> (`/api/generate`, `/api/chat`, `/api/embed(dings)`, `/api/tags`, `/api/show`, `/api/ps`, `/api/version`,
+> `/v1/...`); pull, delete, create, copy, push and blobs are refused, as are encoded paths. `X-Client-Name`
+> only counts when it is one of the names under Admin > Plugins > Usage.
 
 ## Updates
 
@@ -105,20 +107,23 @@ on the network can claim the admin account first.
 | Variable | Default | What it does |
 |---|---|---|
 | `LAI_HOST` / `LAI_PORT` | `0.0.0.0` / `8095` | Web interface address and port |
-| `LAI_DATA_DIR` | `/var/lib/lokale-ai` | Database, backups, update log |
+| `LAI_DATA_DIR` | `/var/lib/lokale-ai` | Database (backups: `/var/lib/lokale-ai-backups`, update log: `/var/lib/lokale-ai-update`) |
 | `LAI_OLLAMA_URL` | `http://127.0.0.1:11434` | The Ollama to manage |
 | `LAI_OLLAMA_MODELS_DIR` | auto | Model folder, for the free-disk check |
 | `LAI_OLLAMA_LOG_CMD` | `journalctl -u ollama -o cat --no-pager` | Where Ollama's request log is read (`true` = off) |
 | `LAI_NVIDIA_SMI` | `nvidia-smi` | GPU data command |
 | `LAI_PROXY_ENABLED` / `LAI_PROXY_PORT` | `0` / `11435` | Metering proxy |
-| `LAI_PROXY_HOST` | `LAI_HOST` | Metering proxy address (`127.0.0.1` = this machine only) |
+| `LAI_PROXY_HOST` | `127.0.0.1` | Metering proxy address (`0.0.0.0` = the whole network) |
+| `LAI_PROXY_KEY` | empty | Key the proxy requires (`Authorization: Bearer <key>` or `X-LAI-Proxy-Key`) |
 | `LAI_PROXY_ALLOW_MANAGE` | `0` | Allow pull/delete/create through the proxy |
 | `LAI_RETENTION_DAYS` | `30` | How long usage and charts are kept |
 | `LAI_SESSION_HOURS` | `12` | Login session length |
 | `LAI_SECURE_COOKIES` | on when `LAI_PUBLIC_URL` is https | Cookies only over HTTPS |
 | `LAI_HSTS` | `0` | HSTS header from the app itself |
 | `LAI_PUBLIC_URL` | empty | Public address (needed for SSO behind a proxy) |
-| `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies whose `X-Forwarded-For` is trusted |
+| `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies whose `X-Forwarded-For` is trusted. Set it to your proxy's address, or every user shares the proxy's address for the login limits. `*` is ignored |
+| `LAI_SECRET_KEY` | made by the installer | Seals the MFA seeds in the database; keep it with the settings |
+| `LAI_OIDC_TRUST_MFA` | `0` | `1` = an SSO login skips this app's own MFA (only if the identity provider enforces MFA) |
 | `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | empty / `SSO` | Optional SSO |
 | `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Release source; `off` = no update check |
 | `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Where "Report on GitHub" opens an issue |
@@ -128,8 +133,12 @@ on the network can claim the admin account first.
 | `LAI_ADMIN_USER` / `LAI_ADMIN_PASSWORD` | empty | First admin when there are no users yet |
 | `LAI_HELPER_SOCKET` | `/run/lokale-ai-helper/helper.sock` | Root helper socket |
 
-The root helper refuses system units (network, SSH, firewall, VPN, storage, …). For a strict list, put the
-allowed units one per line in `/etc/lokale-ai/units.allow` (root-owned).
+The root helper only starts, stops and restarts the units listed one per line in
+`/etc/lokale-ai/units.allow` (root-owned, written once by the installer from the services the app already
+managed), plus the units of the shipped catalog such as `ollama.service`. System units (network, SSH,
+firewall, VPN, storage, …) are always refused, and so is any unit whose name contains a word from
+`/etc/lokale-ai/protected` (default: pentest, orchestrator, aiverslag). To manage a new service from the
+web app, add its unit to `units.allow` as root.
 
 ## Plugins
 

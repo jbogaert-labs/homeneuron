@@ -35,7 +35,7 @@ The role pins a version (spec parameter `version`, e.g. `0.4.0`), never `latest`
 | `version` | latest tested | release tag |
 | `port` | `8095` | `--port` / `LAI_PORT` |
 | `public_url` | empty | `LAI_PUBLIC_URL` (e.g. `https://lokaleai.example`) |
-| `secure_cookies` | `false` | `LAI_SECURE_COOKIES=1` when only served over HTTPS |
+| `secure_cookies` | auto | on when the public URL is https (`LAI_SECURE_COOKIES`) |
 | `oidc_issuer`, `oidc_client_id` | empty | `LAI_OIDC_ISSUER`, `LAI_OIDC_CLIENT_ID` (public client, PKCE) |
 | `oidc_client_secret` | empty, **secret** | `LAI_OIDC_CLIENT_SECRET` (only for confidential clients) |
 | `proxy_enabled` | `false` | `LAI_PROXY_ENABLED` (metering proxy on `LAI_PROXY_PORT`, 11435) |
@@ -63,7 +63,7 @@ download + checksum + install in one go).
 
 What `install.sh` does, idempotently:
 
-1. Online SQLite backup to `/var/lib/lokale-ai/backups/<timestamp>/` (keeps 5).
+1. Online SQLite backup to `/var/lib/lokale-ai-backups/<timestamp>/` (root only, keeps 5).
 2. New release in `/opt/lokale-ai/releases/<version>-<timestamp>/` (keeps 3), `current` / `previous` symlinks.
 3. Units `lokale-ai.service` (user `lokaleai`, sandboxed), `lokale-ai-helper.service` (root helper, unix
    socket `/run/lokale-ai-helper/helper.sock`), `lokale-ai-update.path` (self-update, inert when managed).

@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.5.0
+
+Fixes for the external security review of 21 December 2026 (15 findings, all addressed; no new features).
+
+**Please read before updating**
+- Over HTTPS (`LAI_PUBLIC_URL=https://…`) the session cookie is now `Secure` with the `__Host-` prefix, also when an old settings file still said `LAI_SECURE_COOKIES=0`: log in via the https address, not `http://<ip>:8095`. Everyone is logged out once.
+- An SSO login now asks for this app's MFA code when the account has MFA. Set `LAI_OIDC_TRUST_MFA=1` only if your identity provider enforces MFA itself.
+- The root helper only controls units listed in `/etc/lokale-ai/units.allow` (written once by the installer from the services you already manage) and the catalog's own units. Add new units there as root.
+- The metering proxy listens on `127.0.0.1` by default; to open it to the network set `LAI_PROXY_HOST=0.0.0.0` and `LAI_PROXY_KEY`.
+
+**High**
+- LA-01: the installer and self-update (root) no longer read or write through the service user's data directory. Database backups go to `/var/lib/lokale-ai-backups` (root only), made and restored as the service user; pruning only touches names the installer made; the update runs in its own directory and never installs an older version.
+
+**Medium**
+- LA-02: the metering proxy refuses percent-encoded paths (`api%252Fpull` was decoded again by Ollama), only passes the endpoints clients need unless `LAI_PROXY_ALLOW_MANAGE=1`, listens on 127.0.0.1 by default, has an optional key, and only accepts `X-Client-Name` values that are configured client names.
+- LA-03: linking SSO needs the password (and the MFA code) through a POST and a one-time ticket, never overwrites an existing link, and is removed by a password change and by "sign out everywhere". SSO login keeps MFA (see above).
+- LA-04: the root helper fails closed (allow-list + catalog units), refuses protected services itself (root-owned `/etc/lokale-ai/protected`, also adopted stacks), checks every catalog value against its declared type (port, number, version, address, URL, directory under allowed roots), and passes `--` before unit names.
+
+**Low**
+- LA-05: Secure + `__Host-` session cookie over HTTPS (see above).
+- LA-06: `LAI_FORWARDED_ALLOW_IPS=*` is ignored, with a warning; a warning when a public URL is set without a trusted proxy address (all users would share the proxy's address for the login limits).
+- LA-07: the release workflow is read-only by default, write tokens only in the release job, and the bundle gets signed build provenance (`gh attestation verify`). The self-update only accepts bundles from the configured repository's releases.
+- LA-08: setting up the first MFA authenticator also needs the password.
+- LA-09: MFA seeds are sealed in the database with `LAI_SECRET_KEY` (made by the installer; older seeds are sealed at start), scrypt cost raised to N=2^17 (older hashes upgraded at the next login), the installer's first-admin password must be changed at the first login (also after an admin sets someone's password), and the setup token is no longer written to the journal.
+
+**Info**
+- LA-10: service health checks are shared between users (one round per 10 s), a forced update check is admin-only and limited to once a minute, viewers no longer trigger catalog reconciling, GPU processes show only the program name.
+- LA-11: crash reports and the pre-filled GitHub issue also remove IP addresses, host names, mail addresses and user directories.
+- LA-12: the OIDC issuer in the metadata must match `LAI_OIDC_ISSUER`, endpoints must use https, pending logins are capped.
+- LA-13: catalog services get a listen address (Whisper ASR, which has no login, defaults to 127.0.0.1); `install.sh --allow-from` narrows the ufw rule.
+- LA-14: stricter systemd unit (seccomp `@system-service`, no capabilities, limited address families, hostname/kernel-log protection); in a container only the refused part is relaxed.
+- LA-15: patterns no longer accept a trailing newline, case-insensitive unique user names, setup token compared safely, the admin password reset uses a password dialog instead of `prompt()`.
+
 ## 0.4.2
 
 Web check of 20/12 and a deep security scan of the code (bugfixes and security, no new features):

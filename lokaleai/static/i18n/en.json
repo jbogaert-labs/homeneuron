@@ -86,5 +86,8 @@
   "audit.service_restored": "Service allowed again", "audit.cli_reset_mfa": "MFA reset from the command line", "audit.cli_reset_password": "Password reset from the command line",
   "audit.cli_create_admin": "Administrator created from the command line", "tidy.removed_client": "removed {name} (an Ollama client, shown under Usage)", "tidy.removed_unit_gone": "removed {name} (unit {x} no longer exists)",
   "tidy.unit_gone": "{name}: unit {x} no longer exists", "tidy.unit_wrong": "{name}: unit {x} did not belong to it", "tidy.removed_port": "removed {name} (port {x} does not answer like it)",
-  "tidy.removed_twin": "removed {name} (same port as {x})", "tidy.added": "added {name}", "tidy.health": "{name}: health {x}"
+  "tidy.removed_twin": "removed {name} (same port as {x})", "tidy.added": "added {name}", "tidy.health": "{name}: health {x}",
+  "oidc_link_hint": "Confirm with your password (and MFA code) to link this account to your SSO identity.", "oidc_unlinked_pw": "Password changed. The SSO link was removed: link it again under Account.", "err.oidc_already_linked": "This account is already linked. Unlink it first.",
+  "err.protected": "This service is protected and is not started or stopped from here",
+  "must_change_pw": "Choose a new password first. The current one was set by the installer or by another administrator.", "err.password_change_required": "Choose a new password first (Account)", "err.password_unchanged": "The new password must differ from the current one"
 }

@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, crash, updates
-from .auth import bootstrap_admin, ensure_setup_token, users_router
+from .auth import bootstrap_admin, ensure_setup_token, seal_plain_seeds, users_router
 from .auth import router as auth_router
 from .config import OFFICIAL_REPO, Settings
 from .context import Context, User, ctx, current_user, require_admin, setting_lock
@@ -69,6 +69,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
     c.plugins = PluginRegistry(c)
     app.state.ctx = c
     bootstrap_admin(c)
+    seal_plain_seeds(c)
     ensure_setup_token(c)
     crash.install(app, c)
 
@@ -317,7 +318,15 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     s = Settings()
-    allow = [x.strip() for x in s.forwarded_allow_ips.split(",") if x.strip()] or ["127.0.0.1"]
+    allow = [x.strip() for x in s.forwarded_allow_ips.split(",") if x.strip() and x.strip() != "*"] or ["127.0.0.1"]
+    if "*" in s.forwarded_allow_ips:
+        # "*" lets any client choose its own address (X-Forwarded-For): login limits and audit would trust it.
+        log.warning("LAI_FORWARDED_ALLOW_IPS=* is ignored: list the reverse proxy's address(es) instead")
+    if s.public_url and allow == ["127.0.0.1"]:
+        log.warning(
+            "LAI_PUBLIC_URL is set but LAI_FORWARDED_ALLOW_IPS is not: behind a reverse proxy on another host every "
+            "user shares the proxy's address for the login limits. Set LAI_FORWARDED_ALLOW_IPS to the proxy's address."
+        )
     uvicorn.run(create_app(s), host=s.host, port=s.port, proxy_headers=True, forwarded_allow_ips=allow)
 
 

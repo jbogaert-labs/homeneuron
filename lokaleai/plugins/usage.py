@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import secrets
 import shlex
 import time
 
@@ -45,9 +46,14 @@ def parse_gin(line: str) -> dict | None:
 
 
 def client_name(clients: dict, ip: str, header: str | None = None) -> str:
-    if header and (h := "".join(ch for ch in header if ch.isprintable()).strip()):
-        return h[:64]
-    return (clients or {}).get(ip) or ip
+    """Name from the configured client list. X-Client-Name is only used when it is one of those names,
+    so a client cannot book its usage on another name or invent new ones."""
+    names = clients or {}
+    if header:
+        h = "".join(ch for ch in header if ch.isprintable()).strip()[:64]
+        if h and h in set(names.values()):
+            return h
+    return names.get(ip) or ip
 
 
 _TOK_RE = {
@@ -110,7 +116,11 @@ def record(c: Context, **row) -> None:
     )
 
 
-HOP_HEADERS = {"host", "content-length", "connection", "transfer-encoding", "keep-alive", "x-client-name"}
+HOP_HEADERS = {"host", "content-length", "connection", "transfer-encoding", "keep-alive", "x-client-name", "x-lai-proxy-key"}
+# What metered clients may use when management is not allowed: an allow-list, so a new or oddly spelled
+# Ollama endpoint is refused rather than passed on.
+CLIENT_PATHS = ("api/generate", "api/chat", "api/embed", "api/embeddings", "api/tags", "api/show", "api/ps",
+                "api/version", "v1")  # fmt: skip
 # Ollama endpoints that change what is on disk: refused through the proxy unless LAI_PROXY_ALLOW_MANAGE=1.
 MANAGE_PATHS = ("api/pull", "api/push", "api/create", "api/copy", "api/delete", "api/blobs")
 NO_TRACK = ("api/pull", "api/push", "api/create", "api/blobs")
@@ -144,8 +154,18 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
 
     @proxy.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"])
     async def forward(path: str, request: Request):
+        key = c.settings.proxy_key
+        if key:
+            auth = request.headers.get("authorization", "")
+            given = request.headers.get("x-lai-proxy-key") or (auth[7:] if auth.lower().startswith("bearer ") else "")
+            if not secrets.compare_digest(given.encode(), key.encode()):
+                return JSONResponse({"error": "Lokale AI metering proxy: key required"}, status_code=401)
+        # The path is already percent-decoded once; a "%" left over (e.g. api%252Fpull) would be decoded again
+        # upstream and could reach another endpoint than the one checked here.
+        if "%" in path or "\\" in path:
+            return JSONResponse({"error": "refused by Lokale AI metering proxy (encoded path)"}, status_code=400)
         path = _norm_path(path)  # forward exactly the path that was checked
-        if _is(path, MANAGE_PATHS) and not c.settings.proxy_allow_manage:
+        if not c.settings.proxy_allow_manage and (_is(path, MANAGE_PATHS) or not (path == "" or _is(path, CLIENT_PATHS))):
             return JSONResponse({"error": "refused by Lokale AI metering proxy (LAI_PROXY_ALLOW_MANAGE=0)"}, status_code=403)
         try:
             size = max(int(request.headers.get("content-length") or 0), 0)
@@ -161,10 +181,13 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
                     model = json.loads(content).get("model")
                 except (ValueError, AttributeError):
                     pass
-        if isinstance(model, str) and model and ":" not in model.rsplit("/", 1)[-1]:
+        if not isinstance(model, str) or len(model) > 200:
+            model = None
+        if model and ":" not in model.rsplit("/", 1)[-1]:
             model += ":latest"
         # Ask Ollama for an uncompressed answer: the bytes are passed on as they are and the tail is parsed.
-        headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_HEADERS | {"accept-encoding"}}
+        drop = HOP_HEADERS | {"accept-encoding"} | ({"authorization"} if key else set())
+        headers = {k: v for k, v in request.headers.items() if k.lower() not in drop}
         ip = request.client.host if request.client else "?"
         name = client_name(plugin.config(c).get("clients") or {}, ip, request.headers.get("x-client-name"))
         start = time.time()

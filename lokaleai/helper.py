@@ -26,10 +26,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-UNIT_RE = re.compile(r"^[A-Za-z0-9@._-]{1,120}\.service$")
-ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
-VALUE_RE = re.compile(r"^[A-Za-z0-9._:/@,+=-]{0,200}$")
-SECRET_RE = re.compile(r"^[A-Za-z0-9._:/@,+=~-]{0,512}$")  # API keys/tokens: no spaces, quotes or newlines
+# All patterns are used with fullmatch (a "$" would also accept a trailing newline).
+UNIT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9@._-]{0,119}\.service")
+ID_RE = re.compile(r"[a-z][a-z0-9-]{1,40}")
+VALUE_RE = re.compile(r"[A-Za-z0-9._:/@,+=-]{0,200}")
+SECRET_RE = re.compile(r"[A-Za-z0-9._:/@,+=~-]{0,512}")  # API keys/tokens: no spaces, quotes or newlines
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}|")
+VERSION_RE = re.compile(r"v?[0-9]+(\.[0-9]+){0,3}([-+][A-Za-z0-9.]{1,40})?|")
+HOSTPORT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}(:[0-9]{1,5})?|")
+URL_RE = re.compile(r"https?://[A-Za-z0-9][A-Za-z0-9.-]{0,252}(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?")
 DENY_RE = re.compile(
     r"^(ssh|sshd|sshd@.*|systemd-.*|dbus|dbus-.*|cron|crond|anacron|networking|network.*|NetworkManager.*|wpa_supplicant.*|"
     r"docker|containerd|podman.*|lxc.*|lxcfs|pve.*|qemu-.*|libvirt.*|corosync|ceph.*|zfs.*|nfs.*|smbd|nmbd|rpcbind|iscsid|"
@@ -38,8 +43,13 @@ DENY_RE = re.compile(
     r"getty.*|serial-getty.*|user@.*|polkit|rsyslog|journald|emergency|rescue|unattended-upgrades|apt-daily.*|"
     r"halt|poweroff|reboot|kexec|shutdown)\.service$"
 )
-# Optional allowlist (root-owned file, one unit per line). When it exists, only those units are allowed.
+# Allow-list (root-owned file, one unit per line), written by the installer. Without it only the units of the
+# shipped catalog are allowed: the helper fails closed.
 UNIT_ALLOW_FILE = os.environ.get("LAI_HELPER_UNIT_ALLOW", "/etc/lokale-ai/units.allow")
+# Services that are never started, stopped or restarted from the app (root-owned file, one name part per line,
+# matched case-insensitively against the unit name). Always includes the built-in list below.
+PROTECTED_FILE = os.environ.get("LAI_HELPER_PROTECTED", "/etc/lokale-ai/protected")
+PROTECTED_BUILTIN = ("pentest", "orchestrator", "aiverslag", "ai-verslag")
 UNIT_ACTIONS = {"start", "stop", "restart", "status"}
 COMPOSE_ACTIONS = {"up", "stop", "restart", "down", "ps", "pull"}
 
@@ -54,6 +64,7 @@ class Config:
         self.systemctl = os.environ.get("LAI_HELPER_SYSTEMCTL", "systemctl")
         self.docker = os.environ.get("LAI_HELPER_DOCKER", "docker")
         self.unit_allow = Path(os.environ.get("LAI_HELPER_UNIT_ALLOW", UNIT_ALLOW_FILE))
+        self.protected_file = Path(os.environ.get("LAI_HELPER_PROTECTED", PROTECTED_FILE))
         group = os.environ.get("LAI_HELPER_GROUP", "lokaleai")
         # Who may talk to the socket: root, the helper's own user (tests) and the members of the group.
         self.allowed_uids = {0, os.geteuid()}
@@ -79,14 +90,32 @@ def _user_exists(name: str) -> bool:
         return False
 
 
-def unit_allowed(cfg: Config, unit: str) -> bool:
-    if not UNIT_RE.match(unit) or DENY_RE.match(unit):
-        return False
+def _lines(path: Path) -> set[str]:
     try:
-        allowed = {ln.strip() for ln in cfg.unit_allow.read_text().splitlines() if ln.strip() and not ln.startswith("#")}
+        return {ln.strip() for ln in path.read_text().splitlines() if ln.strip() and not ln.lstrip().startswith("#")}
     except OSError:
-        return True  # no allowlist: everything that is not denied
-    return unit in allowed
+        return set()
+
+
+def catalog_units(cfg: Config) -> set[str]:
+    """systemd units of the shipped native catalog entries (e.g. ollama.service)."""
+    out = set()
+    for d in cfg.catalog.iterdir() if cfg.catalog.is_dir() else []:
+        m = _manifest(cfg, d.name)
+        if m.get("kind") == "native":
+            out |= {u for u in (m.get("detect") or {}).get("units") or [] if isinstance(u, str)}
+    return out
+
+
+def unit_allowed(cfg: Config, unit: str) -> bool:
+    if not UNIT_RE.fullmatch(unit) or DENY_RE.fullmatch(unit):
+        return False
+    return unit in _lines(cfg.unit_allow) | catalog_units(cfg)
+
+
+def unit_protected(cfg: Config, unit: str) -> bool:
+    words = {w.lower() for w in _lines(cfg.protected_file)} | set(PROTECTED_BUILTIN)
+    return any(w and w in unit.lower() for w in words)
 
 
 def _run(cmd: list[str], timeout: int = 120, cwd: Path | None = None) -> dict:
@@ -118,8 +147,38 @@ def _manifest(cfg: Config, sid: str) -> dict:
         return {}
 
 
+def value_ok(var: dict, val: str, port_var: str | None = None) -> bool:
+    """Check a value against the type its manifest declares (the web app checks too, but this is the boundary)."""
+    if var.get("secret"):
+        return bool(SECRET_RE.fullmatch(val))
+    kind = "port" if port_var and var.get("key") == port_var else var.get("type", "name")
+    if kind == "port":
+        return val.isdigit() and 1 <= int(val) <= 65535
+    if kind == "int":
+        lo, hi = int(var.get("min", 0)), int(var.get("max", 1_000_000))
+        return val.isdigit() and lo <= int(val) <= hi
+    if kind == "version":
+        return bool(VERSION_RE.fullmatch(val))
+    if kind == "hostport":
+        return bool(HOSTPORT_RE.fullmatch(val)) and all(p.isdigit() and int(p) <= 65535 for p in val.split(":")[1:])
+    if kind == "ip":
+        parts = val.split(".")
+        return len(parts) == 4 and all(x.isdigit() and int(x) <= 255 and str(int(x)) == x for x in parts)
+    if kind == "url":
+        return bool(URL_RE.fullmatch(val)) and ".." not in val
+    if kind == "dir":
+        roots = [r.rstrip("/") for r in var.get("roots") or []]
+        return (
+            bool(VALUE_RE.fullmatch(val))
+            and val.startswith("/")
+            and os.path.normpath(val) == val.rstrip("/")
+            and any(val == r or val.startswith(r + "/") for r in roots)
+        )
+    return bool(NAME_RE.fullmatch(val))
+
+
 def _build_env(manifest: dict, env_in: dict, old: dict[str, str]) -> tuple[dict[str, str], str | None]:
-    """Only declared variables. Secrets: an empty value keeps the old one."""
+    """Only declared variables, each checked against its declared type. Secrets: an empty value keeps the old one."""
     env: dict[str, str] = {}
     for var in manifest.get("env", []):
         key = var["key"]
@@ -130,7 +189,7 @@ def _build_env(manifest: dict, env_in: dict, old: dict[str, str]) -> tuple[dict[
                 val = old[key]
         else:
             val = old.get(key, str(var.get("default", "")))
-        if not (SECRET_RE if secret else VALUE_RE).match(val):
+        if not value_ok(var, val, manifest.get("port_var")):
             return {}, f"bad_value:{key}"
         env[key] = val
     return env, None
@@ -164,14 +223,16 @@ def handle(cfg: Config, req: dict) -> dict:
         if not unit_allowed(cfg, unit) or action not in UNIT_ACTIONS:
             return {"ok": False, "error": "refused"}
         if action == "status":
-            return _run([cfg.systemctl, "is-active", unit], timeout=10) | {"ok": True}
-        return _run([cfg.systemctl, action, unit], timeout=120)
+            return _run([cfg.systemctl, "is-active", "--", unit], timeout=10) | {"ok": True}
+        if unit_protected(cfg, unit):
+            return {"ok": False, "error": "protected"}
+        return _run([cfg.systemctl, action, "--", unit], timeout=120)
     if op == "installed":
         # Stacks Lokale AI installed (folders with a compose.yml), so the app can find back a lost install.
-        names = sorted(d.name for d in cfg.services.iterdir() if ID_RE.match(d.name) and (d / "compose.yml").exists())
+        names = sorted(d.name for d in cfg.services.iterdir() if ID_RE.fullmatch(d.name) and (d / "compose.yml").exists())
         return {"ok": True, "ids": names}
     sid = str(req.get("id", ""))
-    if not ID_RE.match(sid):
+    if not ID_RE.fullmatch(sid):
         return {"ok": False, "error": "bad_id"}
     if op == "update":
         # Newer images for an installed stack: pull, then recreate.
@@ -190,8 +251,11 @@ def handle(cfg: Config, req: dict) -> dict:
             return _compose(cfg, sid, *args)
         # An existing stack that the shipped manifest declares (adopted, not installed by us):
         # only start/stop/restart/ps, never down or pull.
-        adopt = _manifest(cfg, sid).get("adopt") or {}
+        m = _manifest(cfg, sid)
+        adopt = m.get("adopt") or {}
         d = Path(adopt.get("compose_dir") or "/nonexistent")
+        if m.get("protected") and action != "ps":
+            return {"ok": False, "error": "protected"}
         if action in {"up", "stop", "restart", "ps"} and d.is_absolute() and any((d / f).exists() for f in COMPOSE_FILES):
             return _run([cfg.docker, "compose", *args], timeout=600, cwd=d)
         return {"ok": False, "error": "refused"}

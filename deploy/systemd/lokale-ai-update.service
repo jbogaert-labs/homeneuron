@@ -4,4 +4,5 @@ Description=Update Lokale AI to the latest release
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/lokale-ai.env
+WorkingDirectory=/var/lib/lokale-ai-update
 ExecStart=/opt/lokale-ai/current/deploy/update.sh
