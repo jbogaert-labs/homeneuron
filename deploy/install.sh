@@ -6,6 +6,7 @@
 #   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
 #   sudo ./deploy/install.sh --no-firewall          # leave ufw alone (e.g. when ClusterForge manages it)
 #   sudo ./deploy/install.sh --with-ollama          # also install Ollama (official installer, needs internet)
+#   sudo ./deploy/install.sh --allow-from 192.168.1.0/24,10.0.0.5  # ufw: who may reach the web port (default: private ranges)
 #   sudo ./deploy/install.sh --admin-user jonas     # name of the first admin (new installs only; asked when interactive, else admin)
 #   sudo ./deploy/install.sh --verwijder [--purge]  # remove (alias --uninstall); --purge also deletes data
 #   sudo ./deploy/install.sh --lang nl              # messages in Dutch (alias --taal; default follows LAI_LANG/LANG)
@@ -25,6 +26,7 @@ FIREWALL=1
 PURGE=0
 ADMIN_USER=""
 WITH_OLLAMA=0
+ALLOW_FROM="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 SETS=()
 # Language of the messages: --lang/--taal, else LAI_LANG, else the locale (nl_* -> Dutch), else English.
 LNG="${LAI_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}}"
@@ -41,6 +43,7 @@ while [[ $# -gt 0 ]]; do
     --set) SETS+=("$2"); shift ;;
     --no-firewall) FIREWALL=0 ;;
     --admin-user) ADMIN_USER="$2"; shift ;;
+    --allow-from) ALLOW_FROM="$2"; shift ;;
     --with-ollama) WITH_OLLAMA=1 ;;
     --verwijder|--uninstall) ACTION=uninstall ;;
     --purge) PURGE=1 ;;
@@ -55,6 +58,7 @@ Lokale AI installer. Voer uit als root vanuit een uitgepakte release-bundel:
   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
   sudo ./deploy/install.sh --no-firewall          # ufw niet aanraken (bv. als ClusterForge het beheert)
   sudo ./deploy/install.sh --with-ollama          # ook Ollama installeren (officiële installer, internet nodig)
+  sudo ./deploy/install.sh --allow-from 192.168.1.0/24,10.0.0.5  # ufw: wie de webpoort mag bereiken (standaard: privébereiken)
   sudo ./deploy/install.sh --admin-user jonas     # naam van de eerste beheerder (alleen nieuwe installaties; gevraagd als interactief, anders admin)
   sudo ./deploy/install.sh --verwijder [--purge]  # verwijderen (alias --uninstall); --purge wist ook de data
   sudo ./deploy/install.sh --lang en              # meldingen in het Engels (alias --taal; standaard volgt LAI_LANG/LANG)
@@ -104,19 +108,23 @@ start_service() {
   systemctl restart lokale-ai.service
   systemctl restart lokale-ai-update.path || true
   if ! health; then
-    # Some containers (unprivileged LXC without nesting) refuse systemd sandboxing (status 226/NAMESPACE).
-    if grep -q "226/NAMESPACE" <<<"$(systemctl status lokale-ai.service 2>/dev/null)"; then
-      say "$(t "Container refuses sandboxing; using a lighter unit (drop-in)." "Container weigert sandboxing; lichtere unit gebruikt (drop-in).")"
+    # Some containers (unprivileged LXC without nesting) refuse parts of the systemd sandbox. Relax only the
+    # kind that was refused: mount namespaces (226/NAMESPACE) or seccomp. The rest stays on.
+    local st
+    st="$(systemctl status lokale-ai.service 2>/dev/null || true)"
+    if grep -qE "226/NAMESPACE|/SECCOMP|/ADDRESS_FAMILIES" <<<"$st"; then
+      say "$(t "Container refuses part of the sandbox; relaxing only that part (drop-in)." "Container weigert een deel van de sandbox; alleen dat deel wordt versoepeld (drop-in).")"
       mkdir -p /etc/systemd/system/lokale-ai.service.d
-      cat > /etc/systemd/system/lokale-ai.service.d/10-container.conf <<'EOF'
-[Service]
-ProtectSystem=no
-ProtectHome=no
-PrivateTmp=no
-ProtectKernelTunables=no
-ProtectKernelModules=no
-ProtectControlGroups=no
-EOF
+      {
+        echo "[Service]"
+        if grep -q "226/NAMESPACE" <<<"$st"; then
+          printf '%s\n' ProtectSystem=no ProtectHome=no PrivateTmp=no ProtectKernelTunables=no ProtectKernelModules=no \
+            ProtectControlGroups=no ProtectHostname=no ProtectKernelLogs=no
+        fi
+        if grep -qE "/SECCOMP|/ADDRESS_FAMILIES" <<<"$st"; then
+          printf '%s\n' SystemCallFilter= RestrictAddressFamilies= RestrictNamespaces=no RestrictRealtime=no
+        fi
+      } > /etc/systemd/system/lokale-ai.service.d/10-container.conf
       systemctl daemon-reload
       systemctl restart lokale-ai.service
       health || return 1
@@ -339,14 +347,17 @@ if [[ $FIRST == 1 ]]; then
   printf 'LAI_ADMIN_USER=%s\nLAI_ADMIN_PASSWORD=%s\n' "$ADMIN_USER" "$ADMIN_PW" >> "$ENVF"
 fi
 
-# Host firewall: if ufw is active, allow the web port from private networks only (once).
+# Host firewall: if ufw is active, allow the web port from the chosen sources only (once).
+# Default: the private ranges; narrow it with --allow-from (e.g. the reverse proxy's address).
 if [[ $FIREWALL == 1 ]] && command -v ufw >/dev/null && grep -q "Status: active" <<<"$(ufw status 2>/dev/null)"; then
   LPORT="$(grep -E '^LAI_PORT=' "$ENVF" | cut -d= -f2)"
   if ! grep -qE "^${LPORT:-8095}/tcp .*ALLOW" <<<"$(ufw status)"; then
-    for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16; do
+    IFS=, read -r -a NETS <<<"$ALLOW_FROM"
+    for net in "${NETS[@]}"; do
+      [[ $net =~ ^[0-9.]+(/[0-9]{1,2})?$|^[0-9a-fA-F:]+(/[0-9]{1,3})?$ ]] || die "$(t "Invalid --allow-from entry" "Ongeldige --allow-from-waarde"): $net"
       ufw allow proto tcp from "$net" to any port "${LPORT:-8095}" comment lokale-ai >/dev/null
     done
-    say "$(t "ufw: port ${LPORT:-8095}/tcp opened for private networks." "ufw: poort ${LPORT:-8095}/tcp geopend voor privénetwerken.")"
+    say "$(t "ufw: port ${LPORT:-8095}/tcp opened for" "ufw: poort ${LPORT:-8095}/tcp geopend voor") $ALLOW_FROM"
   fi
 fi
 

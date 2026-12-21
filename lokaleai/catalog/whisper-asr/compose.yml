@@ -3,7 +3,7 @@ services:
     image: onerahmet/openai-whisper-asr-webservice:latest
     restart: unless-stopped
     ports:
-      - "${PORT}:9000"
+      - "${BIND:-127.0.0.1}:${PORT}:9000"
     environment:
       ASR_MODEL: ${ASR_MODEL}
       ASR_ENGINE: ${ASR_ENGINE}

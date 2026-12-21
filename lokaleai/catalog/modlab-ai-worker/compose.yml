@@ -3,7 +3,7 @@ services:
     image: ghcr.io/jonasz1996/modlab-ai-worker:1.0.0
     restart: unless-stopped
     ports:
-      - "${PORT}:7860"
+      - "${BIND:-0.0.0.0}:${PORT}:7860"
     devices:
       - /dev/nvidia${AI_WORKER_GPU}:/dev/nvidia${AI_WORKER_GPU}
       - /dev/nvidiactl:/dev/nvidiactl

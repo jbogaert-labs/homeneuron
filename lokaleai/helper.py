@@ -161,6 +161,9 @@ def value_ok(var: dict, val: str, port_var: str | None = None) -> bool:
         return bool(VERSION_RE.fullmatch(val))
     if kind == "hostport":
         return bool(HOSTPORT_RE.fullmatch(val)) and all(p.isdigit() and int(p) <= 65535 for p in val.split(":")[1:])
+    if kind == "ip":
+        parts = val.split(".")
+        return len(parts) == 4 and all(x.isdigit() and int(x) <= 255 and str(int(x)) == x for x in parts)
     if kind == "url":
         return bool(URL_RE.fullmatch(val)) and ".." not in val
     if kind == "dir":
