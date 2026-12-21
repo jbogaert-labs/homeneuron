@@ -196,10 +196,10 @@ class CatalogPlugin(Plugin):
         r = APIRouter(tags=["catalog"])
 
         @r.get("/list")
-        async def list_(_: User = Depends(current_user), c: Context = Depends(ctx)):
+        async def list_(user: User = Depends(current_user), c: Context = Depends(ctx)):
             jobs = c.state.get("catalog_jobs", {})
             ping = await helper_call(c.settings.helper_socket, {"op": "ping"}, timeout=5)
-            if ping.get("ok"):
+            if ping.get("ok") and user.is_admin:  # reconciling writes settings and asks the root helper
                 await self._reconcile(c, jobs)
             items = []
             ports = listening_ports()

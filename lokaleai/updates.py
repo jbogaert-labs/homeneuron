@@ -107,8 +107,12 @@ async def overview(c: Context, force: bool = False) -> dict:
 
 
 @router.get("")
-async def get_updates(refresh: int = 0, _: User = Depends(current_user), c: Context = Depends(ctx)):
-    return await overview(c, bool(refresh))
+async def get_updates(refresh: int = 0, user: User = Depends(current_user), c: Context = Depends(ctx)):
+    # A forced check spends the GitHub API quota: admins only, at most once a minute.
+    force = bool(refresh) and user.is_admin and time.time() - c.state.get("updates_forced_at", 0) > 60
+    if force:
+        c.state["updates_forced_at"] = time.time()
+    return await overview(c, force)
 
 
 class StartIn(BaseModel):

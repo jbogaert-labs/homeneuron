@@ -32,9 +32,22 @@ _SECRET_RE = re.compile(
 )
 
 
+_IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_IPV6 = re.compile(r"\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}\b", re.I)
+_EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
+_URL_HOST = re.compile(r"(?i)\b(https?|wss?)://[^/\s\"'<>]+")
+_HOME = re.compile(r"/(home|Users)/[^/\s\"']+")
+
+
 def redact(text: str) -> str:
+    """Remove secrets and anything that identifies the installation (addresses, host names, mail, user dirs)."""
     text = _SECRET_RE.sub(lambda m: m.group(1) + "***", text or "")
-    return re.sub(r"(?i)bearer\s+[a-z0-9._~+/=-]+", "Bearer ***", text)
+    text = re.sub(r"(?i)bearer\s+[a-z0-9._~+/=-]+", "Bearer ***", text)
+    text = _URL_HOST.sub(lambda m: m.group(1) + "://<host>", text)
+    text = _EMAIL.sub("<email>", text)
+    text = _IPV4.sub("<ip>", text)
+    text = _IPV6.sub("<ip>", text)
+    return _HOME.sub(lambda m: f"/{m.group(1)}/<user>", text)
 
 
 def settings(c: Context) -> dict:
@@ -111,17 +124,17 @@ def issue_url(c: Context, row: dict) -> str | None:
     if not repo:
         return None
     env = environment()
-    detail = (row.get("detail") or "").strip()
+    detail = redact(row.get("detail") or "").strip()  # again: rows from older versions were redacted less
     if len(detail) > 3500:  # GitHub refuses very long URLs
         detail = "…\n" + detail[-3500:]
     body = (
         f"**What happened**\n\n<!-- Describe what you did when this happened. -->\n\n"
-        f"**Error**\n\n`{row['message']}`\n\nSource: `{row['source']}` · seen {row['count']}x\n\n"
+        f"**Error**\n\n`{redact(row['message'])}`\n\nSource: `{row['source']}` · seen {row['count']}x\n\n"
         f"```\n{detail}\n```\n\n"
         f"**Environment**\n\nLokale AI {env['version']} · Python {env['python']} · {env['platform']} ({env['machine']})"
         f" · managed by: {c.settings.managed_by or 'self'}\n"
     )
-    title = f"Crash: {row['message'][:90]}"
+    title = f"Crash: {redact(row['message'])[:90]}"
     return f"https://github.com/{repo}/issues/new?" + urlencode({"title": title, "body": body, "labels": "bug"})
 
 
@@ -132,7 +145,7 @@ class SettingsIn(BaseModel):
 
 class ClientError(BaseModel):
     message: str = Field(max_length=500)
-    detail: str = Field(default="", max_length=8000)
+    detail: str = Field(default="", max_length=4000)
     page: str = Field(default="", max_length=200)
 
 

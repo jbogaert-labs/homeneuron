@@ -523,7 +523,15 @@ class ServicesPlugin(Plugin):
         @r.get("/status")
         async def status(_: User = Depends(current_user), c: Context = Depends(ctx)):
             services = [s for s in (self.config(c).get("services") or []) if isinstance(s, dict)]
-            results = await asyncio.gather(*(self.check(c, s) for s in services))
+            # Health checks fan out to every service (and the helper): share one round per 10 s between all
+            # users and tabs, so a viewer reloading the page cannot multiply the load.
+            cache = c.state.setdefault("svc_status_cache", {})
+            lock = cache.setdefault("lock", asyncio.Lock())
+            async with lock:
+                if time.time() - cache.get("at", 0) > 10 or cache.get("n") != len(services):
+                    cache["results"] = await asyncio.gather(*(self.check(c, s) for s in services))
+                    cache["at"], cache["n"] = time.time(), len(services)
+                results = [dict(x) for x in cache["results"]]
             since = time.time() - 86400
             for svc, res in zip(services, results, strict=False):
                 row = c.db.one("SELECT AVG(value) AS a FROM samples WHERE series=? AND ts>?", (f"svc.{res['name']}", since))
