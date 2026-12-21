@@ -65,12 +65,14 @@ door naar Ollama. Laat een client naar die poort wijzen in plaats van 11434 en z
 geteld met model en tokens. Benoem clients per IP onder Beheer > Plugins > Gebruik, of laat ze een
 `X-Client-Name`-header meesturen. Zet clients één voor één over.
 
-> **De proxy heeft geen login.** Hij luistert op `LAI_PROXY_HOST` (standaard: zoals `LAI_HOST`) en geeft de
-> Ollama-API door aan iedereen die de poort bereikt. Gebruik `LAI_PROXY_HOST=127.0.0.1` als alleen apps op
-> deze machine hem gebruiken, of houd de poort op een vertrouwd netwerk (ufw wordt er niet voor geopend).
-> Endpoints die iets op schijf veranderen (`/api/pull`, `/api/delete`, `/api/create`, `/api/copy`,
-> `/api/push`, `/api/blobs`) worden geweigerd tenzij `LAI_PROXY_ALLOW_MANAGE=1`. `X-Client-Name` dient
-> alleen om te tellen: iedereen kan elke naam sturen.
+> **Wie de proxy mag gebruiken.** Hij luistert op `LAI_PROXY_HOST`, standaard `127.0.0.1` (alleen apps op
+> deze machine). Open je hem voor het netwerk met `LAI_PROXY_HOST=0.0.0.0`, zet dan ook `LAI_PROXY_KEY`:
+> clients sturen dan `Authorization: Bearer <sleutel>` (OpenAI-achtige clients hebben er een veld voor) of
+> `X-LAI-Proxy-Key`. ufw wordt er niet voor geopend. Zonder `LAI_PROXY_ALLOW_MANAGE=1` gaan alleen de
+> endpoints door die clients nodig hebben (`/api/generate`, `/api/chat`, `/api/embed(dings)`, `/api/tags`,
+> `/api/show`, `/api/ps`, `/api/version`, `/v1/...`); pull, delete, create, copy, push en blobs worden
+> geweigerd, net als gecodeerde paden. `X-Client-Name` telt alleen als het een van de namen is onder
+> Beheer > Plugins > Gebruik.
 
 ## Updates
 

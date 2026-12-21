@@ -62,11 +62,13 @@ everything to Ollama. Point a client at it instead of port 11434 and its request
 model and tokens. Name clients by IP under Admin > Plugins > Usage, or let them send an
 `X-Client-Name` header. Move clients one at a time.
 
-> **The proxy has no login.** It listens on `LAI_PROXY_HOST` (default: same as `LAI_HOST`) and passes the
-> Ollama API on to anyone who can reach that port. Use `LAI_PROXY_HOST=127.0.0.1` when only apps on this
-> machine use it, or keep the port on a trusted network (ufw is not opened for it). Endpoints that change
-> what is on disk (`/api/pull`, `/api/delete`, `/api/create`, `/api/copy`, `/api/push`, `/api/blobs`) are
-> refused unless `LAI_PROXY_ALLOW_MANAGE=1`. `X-Client-Name` is for counting only: anyone can send any name.
+> **Who can use the proxy.** It listens on `LAI_PROXY_HOST`, by default `127.0.0.1` (apps on this machine
+> only). To open it to the network set `LAI_PROXY_HOST=0.0.0.0` and also `LAI_PROXY_KEY`: clients then send
+> `Authorization: Bearer <key>` (OpenAI-style clients have a field for it) or `X-LAI-Proxy-Key`. ufw is not
+> opened for it. Without `LAI_PROXY_ALLOW_MANAGE=1` only the endpoints clients need are passed on
+> (`/api/generate`, `/api/chat`, `/api/embed(dings)`, `/api/tags`, `/api/show`, `/api/ps`, `/api/version`,
+> `/v1/...`); pull, delete, create, copy, push and blobs are refused, as are encoded paths. `X-Client-Name`
+> only counts when it is one of the names under Admin > Plugins > Usage.
 
 ## Updates
 
@@ -111,7 +113,8 @@ on the network can claim the admin account first.
 | `LAI_OLLAMA_LOG_CMD` | `journalctl -u ollama -o cat --no-pager` | Where Ollama's request log is read (`true` = off) |
 | `LAI_NVIDIA_SMI` | `nvidia-smi` | GPU data command |
 | `LAI_PROXY_ENABLED` / `LAI_PROXY_PORT` | `0` / `11435` | Metering proxy |
-| `LAI_PROXY_HOST` | `LAI_HOST` | Metering proxy address (`127.0.0.1` = this machine only) |
+| `LAI_PROXY_HOST` | `127.0.0.1` | Metering proxy address (`0.0.0.0` = the whole network) |
+| `LAI_PROXY_KEY` | empty | Key the proxy requires (`Authorization: Bearer <key>` or `X-LAI-Proxy-Key`) |
 | `LAI_PROXY_ALLOW_MANAGE` | `0` | Allow pull/delete/create through the proxy |
 | `LAI_RETENTION_DAYS` | `30` | How long usage and charts are kept |
 | `LAI_SESSION_HOURS` | `12` | Login session length |

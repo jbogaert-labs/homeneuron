@@ -138,6 +138,8 @@ def test_metering_proxy(admin):
 
     from lokaleai.plugins.usage import build_proxy
 
+    # X-Client-Name only counts when it is one of the configured client names.
+    admin.post("/api/plugins/usage/config", json={"clients": {"10.9.9.9": "ModLab"}})
     proxy = build_proxy(admin.ctx, admin.ctx.plugins.plugins["usage"])
     with TestClient(proxy) as pc:
         r = pc.post(
@@ -465,6 +467,23 @@ def test_proxy_tokens_long_answer_and_manage_block(admin):
         assert pc.post("/api/pull", json={"model": "x"}).status_code == 403
         for sneaky in ("/api//pull", "/API/Pull", "/x/../api/pull", "/api/./delete", "/api%2Fpull"):
             assert pc.post(sneaky, json={"model": "x"}).status_code == 403, sneaky
+        # Double-encoded paths would be decoded again by Ollama: refused before anything is forwarded.
+        for sneaky in ("/api%252Fpull", "/api/%2564elete", "/api%255Cpull"):
+            assert pc.post(sneaky, json={"model": "x"}).status_code in (400, 403), sneaky
+        # Allow-list: endpoints that are not for metered clients are refused.
+        assert pc.post("/api/something-new", json={}).status_code == 403
+        assert pc.get("/api/tags").status_code == 200
+        r = pc.post("/api/chat", json={"model": "m", "messages": []}, headers={"X-Client-Name": "Spoofed"})
+    s = admin.get("/api/p/usage/summary?hours=1").json()
+    assert "Spoofed" not in {x["client"] for x in s["clients"]}
+    admin.ctx.settings.proxy_key = "k3y"
+    try:
+        with TestClient(build_proxy(admin.ctx, admin.ctx.plugins.plugins["usage"])) as pc:
+            assert pc.get("/api/tags").status_code == 401
+            assert pc.get("/api/tags", headers={"Authorization": "Bearer k3y"}).status_code == 200
+            assert pc.get("/api/tags", headers={"X-LAI-Proxy-Key": "k3y"}).status_code == 200
+    finally:
+        admin.ctx.settings.proxy_key = ""
     assert admin.get("/api/p/usage/summary?hours=nan").status_code == 422
     assert admin.get("/api/p/usage/summary?hours=-5").status_code == 422
 

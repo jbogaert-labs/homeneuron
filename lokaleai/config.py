@@ -52,8 +52,10 @@ class Settings:
     # Metering proxy: off by default. When on, clients that point at this port are counted.
     proxy_enabled: bool = field(default_factory=lambda: _bool("LAI_PROXY_ENABLED", False))
     proxy_port: int = field(default_factory=lambda: _int("LAI_PROXY_PORT", 11435))
-    # Where the metering proxy listens (default: same as LAI_HOST). 127.0.0.1 keeps it on this machine.
-    proxy_host: str = field(default_factory=lambda: os.environ.get("LAI_PROXY_HOST") or os.environ.get("LAI_HOST", "0.0.0.0"))
+    # Where the metering proxy listens. Default 127.0.0.1 (this machine only); set 0.0.0.0 to open it to the network.
+    proxy_host: str = field(default_factory=lambda: os.environ.get("LAI_PROXY_HOST") or "127.0.0.1")
+    # Optional key for the proxy: clients send it as "Authorization: Bearer <key>" (OpenAI-style) or X-LAI-Proxy-Key.
+    proxy_key: str = field(default_factory=lambda: os.environ.get("LAI_PROXY_KEY", "").strip())
     # Ollama management endpoints (pull, delete, create, push, copy) through the proxy: off unless allowed.
     proxy_allow_manage: bool = field(default_factory=lambda: _bool("LAI_PROXY_ALLOW_MANAGE", False))
     # Reverse proxies whose X-Forwarded-For is trusted (comma-separated IPs, or *).
