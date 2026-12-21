@@ -1,3 +1,5 @@
+import time
+
 from lokaleai.security import hash_password, totp_now, verify_password, verify_totp
 from tests.conftest import setup_admin
 
@@ -91,12 +93,14 @@ def test_oidc_link_and_login(client, settings, monkeypatch):
     c.settings.oidc_client_secret = ""
     seen = {}
     sub = {"v": "user-123"}
+    meta_issuer = {"v": "https://idp.example/app/"}
 
     def handler(req: httpx.Request):
         if req.url.path.endswith("openid-configuration"):
             return httpx.Response(
                 200,
                 json={
+                    "issuer": meta_issuer["v"],
                     "authorization_endpoint": "https://idp.example/authorize",
                     "token_endpoint": "https://idp.example/token",
                     "userinfo_endpoint": "https://idp.example/userinfo",
@@ -111,8 +115,15 @@ def test_oidc_link_and_login(client, settings, monkeypatch):
 
     c.http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     setup_admin(client, "admin", "long enough pw")
+    # The old GET link start no longer links anything: it is a plain SSO login start.
     r = client.get("/api/auth/oidc/start?link=1", follow_redirects=False)
+    assert "state=" in r.headers["location"]
+    # Linking needs the password, through a POST (CSRF header) that hands out a one-time start URL.
+    assert client.post("/api/auth/oidc/link", json={"password": "wrong"}).status_code == 400
+    url = client.post("/api/auth/oidc/link", json={"password": "long enough pw"}).json()["url"]
+    r = client.get(url, follow_redirects=False)
     state = r.headers["location"].split("state=")[1].split("&")[0]
+    assert "error" in client.get(url, follow_redirects=False).headers["location"]  # ticket is single use
     r = client.get(f"/api/auth/oidc/callback?code=x&state={state}", follow_redirects=False)
     assert r.headers["location"].startswith("/#/account")
     assert "client_secret" not in seen["form"] and "code_verifier" in seen["form"]
@@ -128,6 +139,41 @@ def test_oidc_link_and_login(client, settings, monkeypatch):
     state = r.headers["location"].split("state=")[1].split("&")[0]
     r = client.get(f"/api/auth/oidc/callback?code=x&state={state}", follow_redirects=False)
     assert "oidc_not_linked" in r.headers["location"]
+
+    # An existing link is never overwritten.
+    sub["v"] = "user-123"
+    r = client.get("/api/auth/oidc/start", follow_redirects=False)
+    state = r.headers["location"].split("state=")[1].split("&")[0]
+    client.get(f"/api/auth/oidc/callback?code=x&state={state}", follow_redirects=False)
+    assert client.post("/api/auth/oidc/link", json={"password": "long enough pw"}).status_code == 409
+
+    # With MFA on, an SSO login still asks for the code.
+    secret = client.post("/api/auth/totp/begin", json={"password": "long enough pw"}).json()["secret"]
+    assert client.post("/api/auth/totp/confirm", json={"code": totp_now(secret, time.time() - 30)}).status_code == 200
+    client.post("/api/auth/logout")
+    r = client.get("/api/auth/oidc/start", follow_redirects=False)
+    state = r.headers["location"].split("state=")[1].split("&")[0]
+    client.get(f"/api/auth/oidc/callback?code=x&state={state}", follow_redirects=False)
+    assert client.get("/api/auth/status").json()["mfa_pending"] is True
+    assert client.get("/api/plugins").status_code == 401
+    assert client.post("/api/auth/mfa", json={"code": totp_now(secret)}).status_code == 200
+
+    # "Sign out everywhere" removes the SSO link (it may have been made with a stolen session).
+    client.post("/api/auth/logout-all")
+    r = client.get("/api/auth/oidc/start", follow_redirects=False)
+    state = r.headers["location"].split("state=")[1].split("&")[0]
+    assert (
+        "oidc_not_linked"
+        in client.get(f"/api/auth/oidc/callback?code=x&state={state}", follow_redirects=False).headers["location"]
+    )
+
+    # Metadata from another issuer, or a plain-http issuer, is refused.
+    c.state.pop("oidc_meta", None)
+    meta_issuer["v"] = "https://evil.example/"
+    assert "oidc_unavailable" in client.get("/api/auth/oidc/start", follow_redirects=False).headers["location"]
+    c.state.pop("oidc_meta", None)
+    c.settings.oidc_issuer = "http://idp.example/app/"
+    assert "oidc_unavailable" in client.get("/api/auth/oidc/start", follow_redirects=False).headers["location"]
 
 
 def test_security_headers(client, settings):

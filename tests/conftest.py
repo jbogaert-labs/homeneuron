@@ -95,7 +95,7 @@ def setup_admin(client, username="admin", password="correct horse battery"):
 def admin(client):
     r = setup_admin(client)
     assert r.status_code == 200
-    secret = client.post("/api/auth/totp/begin").json()["secret"]
+    secret = client.post("/api/auth/totp/begin", json={"password": "correct horse battery"}).json()["secret"]
     # The previous time step (still accepted): later logins can then use the current code (no replay).
     assert client.post("/api/auth/totp/confirm", json={"code": totp_now(secret, time.time() - 30)}).status_code == 200
     client.totp_secret = secret

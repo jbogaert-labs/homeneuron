@@ -5,11 +5,12 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
+import os
 import secrets
 import sqlite3
 import threading
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
@@ -91,7 +92,11 @@ def ensure_setup_token(c: Context) -> str | None:
             f.write_text(token + "\n")
             f.chmod(0o600)
         c.state["setup_token"] = token
-    log.warning("No users yet. Setup token for the first admin: %s (also in %s)", token, f)
+    if os.environ.get("INVOCATION_ID"):
+        # Under systemd the journal is readable by more than root: only say where the token is.
+        log.warning("No users yet. The setup token for the first admin is in %s", f)
+    else:  # e.g. Docker: `docker logs` is the usual way to read it
+        log.warning("No users yet. Setup token for the first admin: %s (also in %s)", token, f)
     return token
 
 
@@ -230,6 +235,8 @@ def logout(request: Request, response: Response, c: Context = Depends(ctx)):
 @router.post("/logout-all")
 def logout_all(request: Request, response: Response, user: User = Depends(current_user), c: Context = Depends(ctx)):
     c.db.execute("DELETE FROM sessions WHERE user_id=?", (user.id,))
+    # "Sign out everywhere" is the answer to a stolen session: an SSO link made with it must not survive.
+    _drop_oidc_link(c, user, "logout_all")
     c.db.audit(user.username, "logout_all")
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True}
@@ -247,9 +254,8 @@ def _check_password(c: Context, user: User, password: str) -> None:
 
 @router.post("/totp/begin")
 def totp_begin(body: ReauthIn | None = None, user: User = Depends(current_user), c: Context = Depends(ctx)):
-    if user.totp_enabled:
-        # Replacing an existing authenticator needs the password: a stolen session alone is not enough.
-        _check_password(c, user, (body or ReauthIn()).password)
+    # Setting up or replacing an authenticator needs the password: a stolen session alone is not enough.
+    _check_password(c, user, (body or ReauthIn()).password)
     secret = new_totp_secret()
     c.state.setdefault("totp_pending", {})[user.id] = (secret, time.time())
     return {"secret": secret, "uri": totp_uri(secret, user.username)}
@@ -278,8 +284,19 @@ def change_password(body: PasswordIn, request: Request, user: User = Depends(cur
     c.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(body.new), user.id))
     # Other sessions (another browser, a stolen cookie) end with the old password.
     c.db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, _session_hash(request)))
+    unlinked = _drop_oidc_link(c, user, "password_changed")
     c.db.audit(user.username, "password_changed")
-    return {"ok": True}
+    return {"ok": True, "oidc_unlinked": unlinked}
+
+
+def _drop_oidc_link(c: Context, user: User, why: str) -> bool:
+    """Remove the SSO link (it may have been made with a stolen session). Linking again needs the password."""
+    row = c.db.one("SELECT oidc_sub FROM users WHERE id=?", (user.id,))
+    if not row or not row["oidc_sub"]:
+        return False
+    c.db.execute("UPDATE users SET oidc_sub=NULL WHERE id=?", (user.id,))
+    c.db.audit(user.username, "oidc_unlinked", {"reason": why})
+    return True
 
 
 # ---------------------------------------------------------------- OIDC ----
@@ -287,22 +304,67 @@ async def _oidc_meta(c: Context) -> dict:
     meta = c.state.get("oidc_meta")
     if meta and time.time() - meta["_at"] < 3600:
         return meta
-    url = c.settings.oidc_issuer.rstrip("/") + "/.well-known/openid-configuration"
-    r = await c.http.get(url, timeout=10)
+    issuer = c.settings.oidc_issuer.rstrip("/")
+    if not _secure_url(issuer):
+        raise ValueError("OIDC issuer must use https")
+    r = await c.http.get(issuer + "/.well-known/openid-configuration", timeout=10)
     r.raise_for_status()
     meta = r.json()
     if not isinstance(meta, dict) or not all(
-        k in meta for k in ("authorization_endpoint", "token_endpoint", "userinfo_endpoint")
+        isinstance(meta.get(k), str) for k in ("authorization_endpoint", "token_endpoint", "userinfo_endpoint")
     ):
         raise ValueError("incomplete OIDC metadata")
+    if str(meta.get("issuer", "")).rstrip("/") != issuer:
+        raise ValueError("OIDC issuer in the metadata does not match LAI_OIDC_ISSUER")
+    if not all(_secure_url(meta[k]) for k in ("authorization_endpoint", "token_endpoint", "userinfo_endpoint")):
+        raise ValueError("OIDC endpoints must use https")
     meta["_at"] = time.time()
     c.state["oidc_meta"] = meta
     return meta
 
 
+def _secure_url(url: str) -> bool:
+    """https, or plain http to this machine only (a local identity provider for tests)."""
+    u = urlparse(url)
+    return u.scheme == "https" or (u.scheme == "http" and u.hostname in ("localhost", "127.0.0.1", "::1"))
+
+
 def _redirect_uri(request: Request, c: Context) -> str:
+    # Never derived from the Host header when a public URL is set (it always should be with SSO on).
     base = c.settings.public_url.rstrip("/") or str(request.base_url).rstrip("/")
     return base + "/api/auth/oidc/callback"
+
+
+MAX_PENDING = 200
+
+
+class LinkIn(BaseModel):
+    password: str = Field(default="", max_length=256)
+    code: str = Field(default="", max_length=12)
+
+
+@router.post("/oidc/link")
+def oidc_link(body: LinkIn, request: Request, user: User = Depends(current_user), c: Context = Depends(ctx)):
+    """Step 1 of linking SSO: a POST (CSRF header) with the password, and the MFA code when MFA is on.
+    Returns a one-time start URL for this browser. An existing link is never overwritten."""
+    if not c.settings.oidc_enabled:
+        raise HTTPException(404, "oidc_disabled")
+    row = c.db.one("SELECT oidc_sub,totp_secret,totp_enabled,totp_last FROM users WHERE id=?", (user.id,))
+    if row and row["oidc_sub"]:
+        raise HTTPException(409, "oidc_already_linked")
+    _check_password(c, user, body.password)
+    if row and row["totp_enabled"]:
+        step = totp_counter(row["totp_secret"], body.code, after=row["totp_last"] or 0)
+        if step is None:
+            _fail(f"reauth:{user.id}")
+            raise HTTPException(400, "invalid_code")
+        c.db.execute("UPDATE users SET totp_last=? WHERE id=?", (step, user.id))
+    ticket = secrets.token_urlsafe(24)
+    tickets = c.state.setdefault("oidc_link_tickets", {})
+    for k in [k for k, v in tickets.items() if time.time() - v[1] > 120]:
+        tickets.pop(k, None)
+    tickets[ticket] = (user.id, time.time(), _session_hash(request))
+    return {"url": "/api/auth/oidc/start?" + urlencode({"ticket": ticket})}
 
 
 def _login_error(code: str) -> RedirectResponse:
@@ -312,10 +374,22 @@ def _login_error(code: str) -> RedirectResponse:
 
 
 @router.get("/oidc/start")
-async def oidc_start(request: Request, link: int = 0, c: Context = Depends(ctx)):
+async def oidc_start(request: Request, ticket: str = "", c: Context = Depends(ctx)):
     if not c.settings.oidc_enabled:
         raise HTTPException(404, "oidc_disabled")
-    link_user = current_user(request) if link else None
+    link_user = None
+    if ticket:
+        # Linking only with a fresh ticket from POST /oidc/link, used once, by the same session that asked for it.
+        t = c.state.get("oidc_link_tickets", {}).pop(ticket, None)
+        link_user = optional_user(request)
+        if (
+            not t
+            or time.time() - t[1] > 120
+            or link_user is None
+            or link_user.id != t[0]
+            or not secrets.compare_digest(t[2], _session_hash(request))
+        ):
+            return RedirectResponse("/#/account?error=oidc_state")
     try:
         meta = await _oidc_meta(c)
     except Exception as exc:  # noqa: BLE001
@@ -327,6 +401,8 @@ async def oidc_start(request: Request, link: int = 0, c: Context = Depends(ctx))
     pend = c.state.setdefault("oidc_pending", {})
     for k in [k for k, v in pend.items() if time.time() - v["at"] > 600]:
         pend.pop(k, None)
+    while len(pend) >= MAX_PENDING:  # bounded: drop the oldest
+        pend.pop(next(iter(pend)))
     pend[state] = {"verifier": verifier, "at": time.time(), "link_user": link_user.id if link_user else None}
     params = {
         "response_type": "code",
@@ -381,7 +457,9 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
         if user is None or user.id != pend["link_user"]:
             return _login_error("oidc_state")
         try:
-            c.db.execute("UPDATE users SET oidc_sub=? WHERE id=?", (str(sub), user.id))
+            cur = c.db.execute("UPDATE users SET oidc_sub=? WHERE id=? AND oidc_sub IS NULL", (str(sub), user.id))
+            if getattr(cur, "rowcount", 1) == 0:
+                raise sqlite3.IntegrityError("already linked")
         except sqlite3.IntegrityError:
             resp = RedirectResponse("/#/account?error=oidc_in_use")
             resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
@@ -390,12 +468,14 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
         resp = RedirectResponse("/#/account?linked=1")
         resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
         return resp
-    row = c.db.one("SELECT id,username FROM users WHERE oidc_sub=?", (str(sub),))
+    row = c.db.one("SELECT id,username,totp_enabled FROM users WHERE oidc_sub=?", (str(sub),))
     if row is None:
         return _login_error("oidc_not_linked")
     resp = RedirectResponse("/#/")
     resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
-    _new_session(c, resp, row["id"], mfa_ok=True)
+    # SSO counts as one factor: an account with MFA still enters its code, unless the operator chose to trust
+    # the identity provider's own MFA (LAI_OIDC_TRUST_MFA=1).
+    _new_session(c, resp, row["id"], mfa_ok=not row["totp_enabled"] or c.settings.oidc_trust_mfa)
     c.db.audit(row["username"], "login_oidc", {"ip": client_ip(request)})
     return resp
 

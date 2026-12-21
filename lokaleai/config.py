@@ -81,6 +81,8 @@ class Settings:
     oidc_client_id: str = field(default_factory=lambda: os.environ.get("LAI_OIDC_CLIENT_ID", ""))
     oidc_client_secret: str = field(default_factory=lambda: os.environ.get("LAI_OIDC_CLIENT_SECRET", ""))
     oidc_label: str = field(default_factory=lambda: os.environ.get("LAI_OIDC_LABEL", "SSO"))
+    # SSO login skips this app's own MFA only when the identity provider is trusted to enforce MFA itself.
+    oidc_trust_mfa: bool = field(default_factory=lambda: _bool("LAI_OIDC_TRUST_MFA", False))
     public_url: str = field(default_factory=lambda: os.environ.get("LAI_PUBLIC_URL", ""))
     # About & updates
     # Unset or empty = the official repository; "off" = no update check and no self-update.

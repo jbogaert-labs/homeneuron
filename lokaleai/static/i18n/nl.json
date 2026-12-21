@@ -86,5 +86,6 @@
   "audit.service_restored": "Dienst weer toegelaten", "audit.cli_reset_mfa": "MFA gereset via de opdrachtregel", "audit.cli_reset_password": "Wachtwoord gereset via de opdrachtregel",
   "audit.cli_create_admin": "Beheerder aangemaakt via de opdrachtregel", "tidy.removed_client": "{name} weggehaald (een Ollama-client, staat onder Gebruik)", "tidy.removed_unit_gone": "{name} weggehaald (unit {x} bestaat niet meer)",
   "tidy.unit_gone": "{name}: unit {x} bestaat niet meer", "tidy.unit_wrong": "{name}: unit {x} hoorde er niet bij", "tidy.removed_port": "{name} weggehaald (poort {x} antwoordt niet zoals verwacht)",
-  "tidy.removed_twin": "{name} weggehaald (zelfde poort als {x})", "tidy.added": "{name} toegevoegd", "tidy.health": "{name}: statuscontrole {x}"
+  "tidy.removed_twin": "{name} weggehaald (zelfde poort als {x})", "tidy.added": "{name} toegevoegd", "tidy.health": "{name}: statuscontrole {x}",
+  "oidc_link_hint": "Bevestig met je wachtwoord (en MFA-code) om dit account aan je SSO-identiteit te koppelen.", "oidc_unlinked_pw": "Wachtwoord gewijzigd. De SSO-koppeling is verwijderd: koppel opnieuw onder Account.", "err.oidc_already_linked": "Dit account is al gekoppeld. Ontkoppel het eerst."
 }
