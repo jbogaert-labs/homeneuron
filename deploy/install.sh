@@ -141,7 +141,7 @@ if [[ $ACTION == uninstall ]]; then
     done
   fi
   if [[ $PURGE == 1 ]]; then
-    rm -rf "$DATA" "$ENVF" /root/lokale-ai-admin.txt /var/lib/lokale-ai-update /var/lib/lokale-ai-backups
+    rm -rf "$DATA" "$ENVF" /root/lokale-ai-admin.txt /var/lib/lokale-ai-update /var/lib/lokale-ai-backups /etc/lokale-ai
     userdel "$SVC_USER" 2>/dev/null || true
     say "$(t "Removed, including data and settings." "Verwijderd, inclusief data en instellingen.")"
   else
@@ -349,6 +349,41 @@ install -d -m 0750 /var/lib/lokale-ai-services
 # Update log + status: written by root (update.sh), read by the app. Outside the app's own data dir so the app
 # user cannot swap these files for links to other files that root would then write to.
 install -d -o root -g "$SVC_USER" -m 0750 /var/lib/lokale-ai-update
+# Root helper policy (root-owned): which systemd units the app may start/stop, and which never.
+# Without units.allow the helper only allows the units of the shipped catalog (fail closed). On the first
+# install with this file, the units the app already manages are carried over, filtered by the helper's rules.
+install -d -o root -g root -m 0755 /etc/lokale-ai
+if [[ ! -f /etc/lokale-ai/protected ]]; then
+  printf '%s\n' "# One name part per line: units containing it are never started/stopped from Lokale AI." \
+    pentest orchestrator aiverslag ai-verslag > /etc/lokale-ai/protected
+  chmod 0644 /etc/lokale-ai/protected
+fi
+if [[ ! -f /etc/lokale-ai/units.allow ]]; then
+  CURRENT=""
+  if as_svc test -f "$DATA/lokaleai.db"; then
+    CURRENT="$(as_svc "$PY" - "$DATA/lokaleai.db" <<'PYEOF' 2>/dev/null || true
+import json, sqlite3, sys
+db = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True)
+row = db.execute("SELECT value FROM settings WHERE key='plugin.services'").fetchone()
+for s in (json.loads(row[0]).get("services") or []) if row else []:
+    if isinstance(s, dict) and isinstance(s.get("unit"), str):
+        print(s["unit"])
+PYEOF
+)"
+  fi
+  {
+    echo "# Units Lokale AI may start, stop and restart (one per line). Root-owned: edit as root."
+    printf '%s\n' "$CURRENT" | "$REL/venv/bin/python" -c '
+import sys
+from lokaleai.helper import DENY_RE, PROTECTED_BUILTIN, UNIT_RE
+seen = set()
+for u in (ln.strip() for ln in sys.stdin):
+    if u and u not in seen and UNIT_RE.fullmatch(u) and not DENY_RE.fullmatch(u) and not any(p in u.lower() for p in PROTECTED_BUILTIN):
+        seen.add(u); print(u)'
+  } > /etc/lokale-ai/units.allow
+  chmod 0644 /etc/lokale-ai/units.allow
+  say "$(t "Allowed units for the root helper: /etc/lokale-ai/units.allow" "Toegelaten units voor de root-helper: /etc/lokale-ai/units.allow") ($(grep -vc '^#' /etc/lokale-ai/units.allow || true))"
+fi
 [[ -L $PREFIX/current ]] && ln -sfn "$(readlink -f "$PREFIX/current")" "$PREFIX/previous"
 ln -sfn "$REL" "$PREFIX/current"
 

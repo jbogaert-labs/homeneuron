@@ -131,8 +131,12 @@ on the network can claim the admin account first.
 | `LAI_ADMIN_USER` / `LAI_ADMIN_PASSWORD` | empty | First admin when there are no users yet |
 | `LAI_HELPER_SOCKET` | `/run/lokale-ai-helper/helper.sock` | Root helper socket |
 
-The root helper refuses system units (network, SSH, firewall, VPN, storage, …). For a strict list, put the
-allowed units one per line in `/etc/lokale-ai/units.allow` (root-owned).
+The root helper only starts, stops and restarts the units listed one per line in
+`/etc/lokale-ai/units.allow` (root-owned, written once by the installer from the services the app already
+managed), plus the units of the shipped catalog such as `ollama.service`. System units (network, SSH,
+firewall, VPN, storage, …) are always refused, and so is any unit whose name contains a word from
+`/etc/lokale-ai/protected` (default: pentest, orchestrator, aiverslag). To manage a new service from the
+web app, add its unit to `units.allow` as root.
 
 ## Plugins
 

@@ -67,7 +67,17 @@ def test_helper_unit_ops(helper_env):
     cfg, log = helper_env
     assert helper.handle(cfg, {"op": "ping"})["ok"]
     assert helper.handle(cfg, {"op": "unit", "unit": "comfyui.service", "action": "restart"})["ok"]
-    assert calls(log)[-1].endswith("systemctl restart comfyui.service")
+    assert calls(log)[-1].endswith("systemctl restart -- comfyui.service")
+    # Protected services are refused by the helper itself, not only by the web app.
+    r = helper.handle(cfg, {"op": "unit", "unit": "pentest-orchestrator.service", "action": "stop"})
+    assert r == {"ok": False, "error": "protected"}
+    assert helper.handle(cfg, {"op": "unit", "unit": "pentest-orchestrator.service", "action": "status"})["ok"]
+    (cfg.protected_file).write_text("comfy\n")
+    assert helper.handle(cfg, {"op": "unit", "unit": "comfyui.service", "action": "restart"})["error"] == "protected"
+    cfg.protected_file.unlink()
+    # Option-like or newline-terminated names never pass.
+    for unit in ("--force.service", "comfyui.service\n"):
+        assert helper.handle(cfg, {"op": "unit", "unit": unit, "action": "stop"})["error"] == "refused"
     for unit in ("sshd.service", "docker.service", "lokale-ai.service", "pve-cluster.service", "x;rm -rf /.service", "foo"):
         assert helper.handle(cfg, {"op": "unit", "unit": unit, "action": "stop"}) == {"ok": False, "error": "refused"}
     assert helper.handle(cfg, {"op": "unit", "unit": "comfyui.service", "action": "mask"})["error"] == "refused"
@@ -147,7 +157,7 @@ def test_service_actions_and_catalog(admin, helper_env):
     assert act("Alleen URL").status_code == 400
     assert act("Onbekend").status_code == 404
     assert act("ComfyUI").status_code == 200
-    assert calls(log)[-1].endswith("restart comfyui.service")
+    assert calls(log)[-1].endswith("restart -- comfyui.service")
 
     lst = admin.get("/api/p/catalog/list").json()
     assert lst["helper"] and any(i["id"] == "wyoming-piper" for i in lst["items"])
@@ -242,8 +252,43 @@ def test_helper_unit_denylist_and_allowlist(helper_env, tmp_path):
     for unit in ("NetworkManager.service", "tailscaled.service", "wg-quick@wg0.service", "rescue.service"):
         assert helper.handle(cfg, {"op": "unit", "unit": unit, "action": "stop"})["error"] == "refused", unit
     assert helper.handle(cfg, {"op": "unit", "unit": "comfyui.service", "action": "restart"})["ok"]
+    # No allow-list file: fail closed, only the units of the shipped catalog (Ollama).
+    cfg.unit_allow = tmp_path / "missing"
+    for unit in ("comfyui.service", "nginx.service", "postgresql@17-main.service"):
+        assert helper.handle(cfg, {"op": "unit", "unit": unit, "action": "restart"})["error"] == "refused", unit
+    assert helper.handle(cfg, {"op": "unit", "unit": "ollama.service", "action": "restart"})["ok"]
     allow = tmp_path / "units.allow"
     allow.write_text("ollama.service\n")
     cfg.unit_allow = allow
     assert helper.handle(cfg, {"op": "unit", "unit": "comfyui.service", "action": "restart"})["error"] == "refused"
     assert helper.handle(cfg, {"op": "unit", "unit": "ollama.service", "action": "restart"})["ok"]
+
+
+def test_helper_typed_values(helper_env):
+    cfg, _ = helper_env
+    bad = [
+        {"PORT": "0.0.0.0:80"},
+        {"PORT": "70000"},
+        {"AI_WORKER_GPU": "-caps/../sda"},
+        {"AI_WORKER_GPU": "99"},
+        {"NVIDIA_LIB_DIR": "/etc/cron.d/x"},
+        {"NVIDIA_LIB_DIR": "/usr/lib/../../etc"},
+        {"UPSCALE_TILE": "512\n"},
+    ]
+    for env in bad:
+        r = helper.handle(cfg, {"op": "install", "id": "modlab-ai-worker", "env": env})
+        assert r["error"].startswith("bad_value"), env
+    ok = helper.handle(cfg, {"op": "install", "id": "modlab-ai-worker", "env": {"AI_WORKER_GPU": "1", "PORT": "7861"}})
+    assert ok["ok"]
+    m = {"port_var": None}
+    assert helper.value_ok({"type": "url"}, "http://127.0.0.1:11434", None)
+    assert not helper.value_ok({"type": "url"}, "file:///etc/passwd", None)
+    assert helper.value_ok({"type": "hostport"}, "0.0.0.0:11434", m["port_var"])
+    assert helper.value_ok({"type": "version"}, "", None) and helper.value_ok({"type": "version"}, "0.13.5", None)
+    assert not helper.value_ok({"type": "name"}, "../x", None)
+
+
+def test_helper_protected_adopted_stack(helper_env):
+    cfg, _ = helper_env
+    for action in ("stop", "restart", "up"):
+        assert helper.handle(cfg, {"op": "compose", "id": "aiverslag", "action": action})["error"] == "protected"

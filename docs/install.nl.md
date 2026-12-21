@@ -112,8 +112,12 @@ netwerk eerst het beheerdersaccount kan claimen.
 Alle variabelen staan in de tabel in de [Engelse versie](install.md#settings-etclokale-aienv); de
 belangrijkste nieuwe: `LAI_PROXY_HOST`, `LAI_PROXY_ALLOW_MANAGE`, `LAI_FORWARDED_ALLOW_IPS`,
 `LAI_ISSUE_REPO`, `LAI_SPONSOR_URL`/`LAI_BMC_URL`, `LAI_SESSION_HOURS`. `LAI_UPDATE_REPO=off` zet de
-updatecheck uit. De root-helper weigert systeemunits (netwerk, SSH, firewall, VPN, opslag, …); voor een
-strikte lijst zet je de toegelaten units één per regel in `/etc/lokale-ai/units.allow`.
+updatecheck uit. De root-helper start, stopt en herstart alleen de units in
+`/etc/lokale-ai/units.allow` (één per regel, van root; de installer schrijft hem één keer met de diensten die
+de app al beheerde) en de units uit de meegeleverde catalogus zoals `ollama.service`. Systeemunits (netwerk,
+SSH, firewall, VPN, opslag, …) worden altijd geweigerd, net als elke unit met een woord uit
+`/etc/lokale-ai/protected` in de naam (standaard: pentest, orchestrator, aiverslag). Wil je een nieuwe dienst
+vanuit de webapp beheren, zet zijn unit dan als root in `units.allow`.
 
 ## Plugins
 

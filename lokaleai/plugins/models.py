@@ -17,7 +17,7 @@ from ..context import Context, User, ctx, current_user, require_admin
 from . import Plugin
 from .ollama import ollama_get
 
-MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,199}$")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,199}\Z")  # \Z: "$" would accept a trailing newline
 REGISTRY = "https://registry.ollama.ai"
 
 

@@ -29,7 +29,7 @@ from ..context import Context, ctx
 
 log = logging.getLogger("lokaleai.plugins")
 
-PLUGIN_ID = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
+PLUGIN_ID = re.compile(r"^[a-z][a-z0-9_-]{1,31}\Z")
 
 
 class Plugin:
