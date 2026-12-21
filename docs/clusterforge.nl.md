@@ -64,7 +64,7 @@ checksum en installeren in één keer doet).
 
 Wat `install.sh` doet, idempotent:
 
-1. Online SQLite-back-up naar `/var/lib/lokale-ai/backups/<tijdstempel>/` (houdt er 5).
+1. Online SQLite-back-up naar `/var/lib/lokale-ai-backups/<tijdstempel>/` (alleen root, houdt er 5).
 2. Nieuwe release in `/opt/lokale-ai/releases/<versie>-<tijdstempel>/` (houdt er 3), symlinks `current` / `previous`.
 3. Units `lokale-ai.service` (gebruiker `lokaleai`, gesandboxed), `lokale-ai-helper.service` (root-helper,
    unix-socket `/run/lokale-ai-helper/helper.sock`), `lokale-ai-update.path` (zelfupdate, doet niets als CF beheert).

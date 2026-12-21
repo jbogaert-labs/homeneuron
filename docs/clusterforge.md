@@ -63,7 +63,7 @@ download + checksum + install in one go).
 
 What `install.sh` does, idempotently:
 
-1. Online SQLite backup to `/var/lib/lokale-ai/backups/<timestamp>/` (keeps 5).
+1. Online SQLite backup to `/var/lib/lokale-ai-backups/<timestamp>/` (root only, keeps 5).
 2. New release in `/opt/lokale-ai/releases/<version>-<timestamp>/` (keeps 3), `current` / `previous` symlinks.
 3. Units `lokale-ai.service` (user `lokaleai`, sandboxed), `lokale-ai-helper.service` (root helper, unix
    socket `/run/lokale-ai-helper/helper.sock`), `lokale-ai-update.path` (self-update, inert when managed).

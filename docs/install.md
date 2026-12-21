@@ -105,7 +105,7 @@ on the network can claim the admin account first.
 | Variable | Default | What it does |
 |---|---|---|
 | `LAI_HOST` / `LAI_PORT` | `0.0.0.0` / `8095` | Web interface address and port |
-| `LAI_DATA_DIR` | `/var/lib/lokale-ai` | Database, backups, update log |
+| `LAI_DATA_DIR` | `/var/lib/lokale-ai` | Database (backups: `/var/lib/lokale-ai-backups`, update log: `/var/lib/lokale-ai-update`) |
 | `LAI_OLLAMA_URL` | `http://127.0.0.1:11434` | The Ollama to manage |
 | `LAI_OLLAMA_MODELS_DIR` | auto | Model folder, for the free-disk check |
 | `LAI_OLLAMA_LOG_CMD` | `journalctl -u ollama -o cat --no-pager` | Where Ollama's request log is read (`true` = off) |

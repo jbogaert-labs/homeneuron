@@ -141,7 +141,7 @@ if [[ $ACTION == uninstall ]]; then
     done
   fi
   if [[ $PURGE == 1 ]]; then
-    rm -rf "$DATA" "$ENVF" /root/lokale-ai-admin.txt /var/lib/lokale-ai-update
+    rm -rf "$DATA" "$ENVF" /root/lokale-ai-admin.txt /var/lib/lokale-ai-update /var/lib/lokale-ai-backups
     userdel "$SVC_USER" 2>/dev/null || true
     say "$(t "Removed, including data and settings." "Verwijderd, inclusief data en instellingen.")"
   else
@@ -150,17 +150,73 @@ if [[ $ACTION == uninstall ]]; then
   exit 0
 fi
 
+# ------------------------------------------------------- database backups --
+# Backups live in a root-only directory. The data dir is owned by the service user and is treated as untrusted:
+# every read from or write into it runs as that user, so links planted there cannot make root touch other files.
+BACKUPS=/var/lib/lokale-ai-backups
+as_svc() { runuser -u "$SVC_USER" -- "$@"; }
+
+backup_db() {
+  id "$SVC_USER" >/dev/null 2>&1 || return 0
+  as_svc test -f "$DATA/lokaleai.db" || return 0
+  install -d -o root -g root -m 0700 "$BACKUPS"
+  [[ "$(stat -c %U "$BACKUPS")" == root && ! -L "$BACKUPS" ]] || die "Unsafe backup directory $BACKUPS"
+  local name tmp
+  name="$(date +%Y%m%d-%H%M%S)"
+  tmp="$(as_svc mktemp "$DATA/.backup.XXXXXX")"
+  # sqlite's online backup (consistent while the app runs), as the service user, into its own temp file.
+  if as_svc "$PY" - "$DATA/lokaleai.db" "$tmp" <<'PYEOF'
+import sqlite3, sys
+src = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True); dst = sqlite3.connect(sys.argv[2])
+src.backup(dst); dst.close(); src.close()
+PYEOF
+  then :; else
+    as_svc rm -f "$tmp"
+    die "$(t "Database backup failed; nothing was changed." "Databaseback-up mislukt; er is niets gewijzigd.")"
+  fi
+  install -d -o root -g root -m 0700 "$BACKUPS/$name"
+  as_svc cat "$tmp" > "$BACKUPS/$name/lokaleai.db"
+  as_svc rm -f "$tmp"
+  chmod 0600 "$BACKUPS/$name/lokaleai.db"
+  say "$(t "Database backup" "Databaseback-up"): $BACKUPS/$name"
+}
+
+# Keep the newest 5. Names are made by backup_db (digits and a dash), anything else is left alone.
+prune_backups() {
+  [[ -d $BACKUPS ]] || return 0
+  local -a all=()
+  local d
+  while IFS= read -r -d '' d; do
+    [[ $(basename "$d") =~ ^[0-9]{8}-[0-9]{6}$ ]] && all+=("$d")
+  done < <(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
+  local n=${#all[@]}
+  ((n > 5)) || return 0
+  for d in "${all[@]:0:n-5}"; do rm -rf -- "$d"; done
+}
+
+newest_backup() {
+  [[ -d $BACKUPS ]] || return 0
+  find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}-[0-9]{6}' -print0 \
+    | sort -z | tr '\0' '\n' | tail -1
+}
+
+# Put a backup back: root reads its own copy, the service user writes it into the data dir.
+restore_db() {
+  [[ -f $1/lokaleai.db ]] || return 0
+  # A WAL file left by the newer version must not be replayed onto the older database.
+  as_svc rm -f "$DATA/lokaleai.db-wal" "$DATA/lokaleai.db-shm"
+  as_svc sh -c 'umask 077; cat > "$1.restore" && mv -f "$1.restore" "$1"' sh "$DATA/lokaleai.db" < "$1/lokaleai.db"
+}
+
 if [[ $ACTION == rollback ]]; then
   [[ -L $PREFIX/previous ]] || die "$(t "No previous version to roll back to." "Geen vorige versie om naar terug te gaan.")"
   prev="$(readlink -f "$PREFIX/previous")"
   cur="$(readlink -f "$PREFIX/current")"
   say "$(t "Rolling back" "Terug naar vorige versie:") $(basename "$cur") -> $(basename "$prev")"
-  latest_backup="$(ls -1d "$DATA"/backups/* 2>/dev/null | tail -1 || true)"
+  latest_backup="$(newest_backup)"
   systemctl stop lokale-ai.service || true
-  if [[ -n $latest_backup && -f $latest_backup/lokaleai.db ]]; then
-    # A WAL file left by the newer version must not be replayed onto the older database.
-    rm -f "$DATA/lokaleai.db-wal" "$DATA/lokaleai.db-shm"
-    cp -a "$latest_backup/lokaleai.db" "$DATA/lokaleai.db"
+  if [[ -n $latest_backup ]]; then
+    restore_db "$latest_backup"
     say "$(t "Database restored from" "Database teruggezet uit") $latest_backup"
   fi
   ln -sfn "$prev" "$PREFIX/current"
@@ -198,17 +254,10 @@ install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$DATA"
 install -d -m 0755 "$PREFIX/releases"
 
 # Back up the database before touching anything.
-if [[ -f $DATA/lokaleai.db ]]; then
-  B="$DATA/backups/$(date +%Y%m%d-%H%M%S)"
-  install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$B"
-  "$PY" - "$DATA/lokaleai.db" "$B/lokaleai.db" <<'EOF'
-import sqlite3, sys
-src = sqlite3.connect(sys.argv[1]); dst = sqlite3.connect(sys.argv[2]); src.backup(dst); dst.close(); src.close()
-EOF
-  chown "$SVC_USER:$SVC_USER" "$B/lokaleai.db"
-  ls -1d "$DATA"/backups/* | head -n -5 | xargs -r rm -rf
-  say "$(t "Database backup" "Databaseback-up"): $B"
-fi
+# The data dir belongs to the service user, so root never reads or writes through it: the service user makes
+# the copy (it can only read what it may read anyway) and streams it into a directory that only root can write.
+backup_db
+prune_backups
 
 mkdir -p "$REL"
 "$PY" -m venv "$REL/venv"

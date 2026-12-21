@@ -12,6 +12,7 @@ GROUP=lokaleai
 getent group "$GROUP" >/dev/null || GROUP=root
 install -d -o root -g "$GROUP" -m 0750 "$OUT"
 [[ "$(stat -c %U "$OUT")" == root && ! -L "$OUT" ]] || { echo "Unsafe update directory $OUT" >&2; exit 1; }
+cd "$OUT"  # never run from / or from the app's own data dir
 LOG="$OUT/update.log"
 STATUS="$OUT/update.status"
 FROM="$(grep -oE '__version__ = "[^"]+"' /opt/lokale-ai/current/venv/lib/python3*/site-packages/lokaleai/__init__.py 2>/dev/null | head -1 | cut -d'"' -f2 || true)"
@@ -62,6 +63,13 @@ d=json.load(sys.stdin)
 a=[x["browser_download_url"] for x in d.get("assets",[]) if x["name"].endswith(".tar.gz") and "bundle" in x["name"]]
 print(d.get("tag_name",""), a[0] if a else "")')
 [[ -n "$url" ]] || { log "No bundle asset in the latest release."; exit 1; }
+[[ "$url" == "https://github.com/$REPO/releases/download/"* ]] || { log "Bundle URL is not a release of $REPO."; exit 1; }
+# Never go back to an older version through the self-update (that is what --terug is for).
+newest="$(printf '%s\n%s\n' "${FROM:-0}" "${TO#v}" | sort -V | tail -1)"
+if [[ -n "$FROM" && "$newest" == "$FROM" ]]; then
+  log "Latest release ${TO} is not newer than ${FROM}: nothing to do."
+  exit 0
+fi
 status running "" "$TO"
 log "Downloading $TO: $url"
 curl -fsSL -o "$TMP/bundle.tar.gz" "$url"
