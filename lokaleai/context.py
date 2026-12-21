@@ -38,6 +38,7 @@ class User:
     totp_enabled: bool
     oidc_linked: bool
     mfa_ok: bool
+    must_change_pw: bool = False
 
     @property
     def is_admin(self) -> bool:
@@ -49,6 +50,7 @@ class User:
             "role": self.role,
             "totp_enabled": self.totp_enabled,
             "oidc_linked": self.oidc_linked,
+            "must_change_pw": self.must_change_pw,
         }
 
 
@@ -82,7 +84,7 @@ def _load_user(c: Context, token: str | None) -> User | None:
     if not token:
         return None
     row = c.db.one(
-        "SELECT u.id,u.username,u.role,u.totp_enabled,u.oidc_sub,s.mfa_ok,s.expires FROM sessions s "
+        "SELECT u.id,u.username,u.role,u.totp_enabled,u.oidc_sub,u.must_change_pw,s.mfa_ok,s.expires FROM sessions s "
         "JOIN users u ON u.id=s.user_id WHERE s.token=?",
         (token_hash(token),),
     )
@@ -95,11 +97,15 @@ def _load_user(c: Context, token: str | None) -> User | None:
         totp_enabled=bool(row["totp_enabled"]),
         oidc_linked=bool(row["oidc_sub"]),
         mfa_ok=bool(row["mfa_ok"]),
+        must_change_pw=bool(row["must_change_pw"]),
     )
 
 
 def optional_user(request: Request) -> User | None:
     return _load_user(ctx(request), session_cookie(request))
+
+
+PW_CHANGE_PATHS = {"/api/auth/password", "/api/auth/logout", "/api/auth/logout-all"}
 
 
 def current_user(request: Request) -> User:
@@ -108,6 +114,9 @@ def current_user(request: Request) -> User:
         raise HTTPException(401, "login_required")
     if user.totp_enabled and not user.mfa_ok:
         raise HTTPException(401, "mfa_required")
+    # A password set by the installer or by another admin must be replaced before anything else.
+    if user.must_change_pw and request.url.path not in PW_CHANGE_PATHS:
+        raise HTTPException(403, "password_change_required")
     return user
 
 

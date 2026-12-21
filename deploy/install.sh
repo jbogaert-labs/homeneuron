@@ -303,6 +303,13 @@ PYEOF
   fi
 done
 
+# Key that seals the MFA seeds in the database (a copy of the database alone then gives no MFA codes).
+# Made once; keep it with the settings file (losing it means resetting MFA with the admin CLI).
+if ! grep -qE '^LAI_SECRET_KEY=.+' "$ENVF"; then
+  sed -i '/^LAI_SECRET_KEY=$/d' "$ENVF"
+  printf 'LAI_SECRET_KEY=%s\n' "$("$PY" -c 'import secrets;print(secrets.token_urlsafe(32))')" >> "$ENVF"
+fi
+
 # Older settings files set LAI_SECURE_COOKIES=0 explicitly. With an https:// public URL that sent the session
 # cookie without Secure; drop the line so the https default (Secure) applies. An explicit --set still wins.
 if grep -qE '^LAI_PUBLIC_URL=https://' "$ENVF" && grep -qx 'LAI_SECURE_COOKIES=0' "$ENVF" \
@@ -411,7 +418,7 @@ if [[ -n $ADMIN_PW ]]; then
   sed -i '/^LAI_ADMIN_USER=/d;/^LAI_ADMIN_PASSWORD=/d' "$ENVF"
   umask 077
   printf 'user: %s\npassword: %s\n' "$ADMIN_USER" "$ADMIN_PW" > /root/lokale-ai-admin.txt
-  say "$(t "First admin: user '$ADMIN_USER', password in /root/lokale-ai-admin.txt (set up MFA and change it after login)." "Eerste beheerder: gebruiker '$ADMIN_USER', wachtwoord in /root/lokale-ai-admin.txt (stel MFA in en wijzig het na het aanmelden).")"
+  say "$(t "First admin: user '$ADMIN_USER', one-time password in /root/lokale-ai-admin.txt (you choose a new one at the first login; then set up MFA and delete the file)." "Eerste beheerder: gebruiker '$ADMIN_USER', eenmalig wachtwoord in /root/lokale-ai-admin.txt (bij de eerste aanmelding kies je een nieuw; stel daarna MFA in en wis het bestand).")"
 fi
 
 # Ollama is not part of Lokale AI: install it on request, otherwise point the way.

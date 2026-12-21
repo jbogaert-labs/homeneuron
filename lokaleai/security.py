@@ -5,15 +5,24 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import os
 import secrets
 import struct
 import threading
 import time
 
-_N, _R, _P = 2**14, 8, 1
-# Each scrypt hash needs 128*N*r bytes (16 MiB). Limit how many run at once, so a burst of login
-# attempts cannot push the service over its memory limit.
-_HASH_SLOTS = threading.BoundedSemaphore(3)
+_R, _P = 8, 1
+# Each scrypt hash needs 128*N*r bytes (128 MiB at N=2^17, the OWASP floor). Limit how many run at once,
+# so a burst of login attempts cannot push the service over its memory limit.
+_HASH_SLOTS = threading.BoundedSemaphore(2)
+
+
+def _n() -> int:
+    """scrypt cost. LAI_SCRYPT_LOG2N exists for the test suite; it can only lower the cost down to 2^14."""
+    try:
+        return 2 ** max(14, min(20, int(os.environ.get("LAI_SCRYPT_LOG2N", "17"))))
+    except ValueError:
+        return 2**17
 
 
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
@@ -23,8 +32,18 @@ def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    dk = _scrypt(password, salt, _N, _R, _P)
-    return f"scrypt${_N}${_R}${_P}${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}"
+    n = _n()
+    dk = _scrypt(password, salt, n, _R, _P)
+    return f"scrypt${n}${_R}${_P}${base64.b64encode(salt).decode()}${base64.b64encode(dk).decode()}"
+
+
+def needs_rehash(stored: str) -> bool:
+    """True for hashes made with a lower cost than today's (rehashed at the next successful login)."""
+    try:
+        algo, n, r, p, *_ = stored.split("$")
+        return algo != "scrypt" or int(n) < _n() or int(r) < _R
+    except ValueError:
+        return True
 
 
 def verify_password(password: str, stored: str) -> bool:
@@ -36,6 +55,48 @@ def verify_password(password: str, stored: str) -> bool:
         return hmac.compare_digest(dk, base64.b64decode(dk_b64))
     except (ValueError, TypeError):
         return False
+
+
+# ---------------------------------------------------------- secrets at rest --
+# TOTP seeds are sealed with a key from the settings file (LAI_SECRET_KEY), so a copy of the database or a
+# backup alone does not give working MFA codes. Construction: HMAC-SHA256 in counter mode as the keystream
+# (encrypt) and HMAC-SHA256 over nonce + ciphertext (authenticate), with separate derived keys.
+_SEAL = "enc1:"
+
+
+def _keys(key: str) -> tuple[bytes, bytes]:
+    k = key.encode()
+    return hmac.new(k, b"lokale-ai enc", hashlib.sha256).digest(), hmac.new(k, b"lokale-ai mac", hashlib.sha256).digest()
+
+
+def _stream(ek: bytes, nonce: bytes, n: int) -> bytes:
+    out = b"".join(hmac.new(ek, nonce + struct.pack(">I", i), hashlib.sha256).digest() for i in range(n // 32 + 1))
+    return out[:n]
+
+
+def seal(value: str, key: str) -> str:
+    if not key or not value or value.startswith(_SEAL):
+        return value
+    ek, mk = _keys(key)
+    nonce = secrets.token_bytes(16)
+    data = value.encode()
+    ct = bytes(a ^ b for a, b in zip(data, _stream(ek, nonce, len(data)), strict=True))
+    tag = hmac.new(mk, b"enc1" + nonce + ct, hashlib.sha256).digest()
+    return _SEAL + base64.urlsafe_b64encode(nonce + ct + tag).decode()
+
+
+def unseal(value: str | None, key: str) -> str | None:
+    """Plain values (older versions, or no key set) come back as they are. A wrong key raises ValueError."""
+    if not value or not value.startswith(_SEAL):
+        return value
+    if not key:
+        raise ValueError("LAI_SECRET_KEY missing")
+    raw = base64.urlsafe_b64decode(value[len(_SEAL) :])
+    nonce, ct, tag = raw[:16], raw[16:-32], raw[-32:]
+    ek, mk = _keys(key)
+    if not hmac.compare_digest(tag, hmac.new(mk, b"enc1" + nonce + ct, hashlib.sha256).digest()):
+        raise ValueError("sealed value does not match LAI_SECRET_KEY")
+    return bytes(a ^ b for a, b in zip(ct, _stream(ek, nonce, len(ct)), strict=True)).decode()
 
 
 def token_hash(token: str) -> str:

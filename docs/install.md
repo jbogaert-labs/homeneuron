@@ -121,7 +121,9 @@ on the network can claim the admin account first.
 | `LAI_SECURE_COOKIES` | on when `LAI_PUBLIC_URL` is https | Cookies only over HTTPS |
 | `LAI_HSTS` | `0` | HSTS header from the app itself |
 | `LAI_PUBLIC_URL` | empty | Public address (needed for SSO behind a proxy) |
-| `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies whose `X-Forwarded-For` is trusted |
+| `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies whose `X-Forwarded-For` is trusted. Set it to your proxy's address, or every user shares the proxy's address for the login limits. `*` is ignored |
+| `LAI_SECRET_KEY` | made by the installer | Seals the MFA seeds in the database; keep it with the settings |
+| `LAI_OIDC_TRUST_MFA` | `0` | `1` = an SSO login skips this app's own MFA (only if the identity provider enforces MFA) |
 | `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | empty / `SSO` | Optional SSO |
 | `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Release source; `off` = no update check |
 | `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Where "Report on GitHub" opens an issue |

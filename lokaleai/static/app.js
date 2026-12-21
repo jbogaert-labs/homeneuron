@@ -243,6 +243,7 @@ async function accountPage() {
   const u = state.user; const s = state.authStatus;
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   main.innerHTML = `<h1>${esc(t('account'))}</h1>
+  ${u.must_change_pw ? `<p class="card warn">${esc(t('must_change_pw'))}</p>` : ''}
   ${qs.get('error') ? `<p class="card warn">${esc(t('err.' + qs.get('error')))}</p>` : ''}
   <div class="card"><h2>${esc(t('mfa_title'))}</h2><p>${u.totp_enabled ? `<span class="dot ok"></span>${esc(t('mfa_on'))}` : `<span class="dot warn"></span>${esc(t('mfa_off'))}`}</p><div id="totp"></div></div>
   <div class="card"><h2>${esc(t('password'))}</h2><form id="pw" class="row"><input name="c" type="password" placeholder="${esc(t('current_password'))}" autocomplete="current-password" required><input name="n" type="password" minlength="10" placeholder="${esc(t('new_password'))}" autocomplete="new-password" required><input name="n2" type="password" minlength="10" placeholder="${esc(t('password_repeat'))}" autocomplete="new-password" required><button>${esc(t('save'))}</button></form><p><button id="all">${esc(t('logout_all'))}</button></p></div>
@@ -264,7 +265,7 @@ async function accountPage() {
     e.preventDefault();
     const f = e.target;
     if (f.n.value !== f.n2.value) { toast(t('err.password_mismatch')); return; }
-    try { const r = await api('/api/auth/password', { body: { current: f.c.value, new: f.n.value } }); toast(t(r.oidc_unlinked ? 'oidc_unlinked_pw' : 'saved')); f.reset(); if (r.oidc_unlinked) await start(); } catch (err) { toast(errText(err)); }
+    try { const r = await api('/api/auth/password', { body: { current: f.c.value, new: f.n.value } }); toast(t(r.oidc_unlinked ? 'oidc_unlinked_pw' : 'saved')); f.reset(); if (r.oidc_unlinked || u.must_change_pw) await start(); } catch (err) { toast(errText(err)); }
   };
   $('#all', main).onclick = async () => { await api('/api/auth/logout-all', { body: {}, quiet: true }).catch(() => {}); state.user = null; location.hash = '#/login'; start(false); };
   const lnk = $('#lnk', main);
@@ -497,7 +498,10 @@ async function start(navigate = true) {
   state.authStatus = await api('/api/auth/status', { quiet: true });
   state.user = state.authStatus.user;
   state.version = state.authStatus.version || '';
-  if (state.user) {
+  if (state.user?.must_change_pw) {
+    state.plugins = [];
+    if (!location.hash.startsWith('#/account')) location.hash = '#/account';
+  } else if (state.user) {
     state.plugins = (await api('/api/plugins')).plugins;
     if (navigate && location.hash.startsWith('#/login')) location.hash = '#/';
   }

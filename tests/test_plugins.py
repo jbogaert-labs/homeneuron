@@ -473,7 +473,7 @@ def test_proxy_tokens_long_answer_and_manage_block(admin):
         # Allow-list: endpoints that are not for metered clients are refused.
         assert pc.post("/api/something-new", json={}).status_code == 403
         assert pc.get("/api/tags").status_code == 200
-        r = pc.post("/api/chat", json={"model": "m", "messages": []}, headers={"X-Client-Name": "Spoofed"})
+        pc.post("/api/chat", json={"model": "m", "messages": []}, headers={"X-Client-Name": "Spoofed"})
     s = admin.get("/api/p/usage/summary?hours=1").json()
     assert "Spoofed" not in {x["client"] for x in s["clients"]}
     admin.ctx.settings.proxy_key = "k3y"

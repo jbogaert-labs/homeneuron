@@ -60,6 +60,7 @@ def settings(tmp_path, fake_ollama, monkeypatch):
     # Tests never reach the internet: the model registry points at a closed local port.
     monkeypatch.setattr(models, "REGISTRY", "http://127.0.0.1:9")
     monkeypatch.setenv("LAI_UPDATE_DIR", str(tmp_path))
+    monkeypatch.setenv("LAI_SCRYPT_LOG2N", "14")  # fast hashes in tests; production uses 2^17
     s = Settings()
     s.data_dir = tmp_path
     s.ollama_url = fake_ollama[0]

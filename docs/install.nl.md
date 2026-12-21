@@ -112,7 +112,9 @@ netwerk eerst het beheerdersaccount kan claimen.
 Alle variabelen staan in de tabel in de [Engelse versie](install.md#settings-etclokale-aienv); de
 belangrijkste nieuwe: `LAI_PROXY_HOST`, `LAI_PROXY_ALLOW_MANAGE`, `LAI_FORWARDED_ALLOW_IPS`,
 `LAI_ISSUE_REPO`, `LAI_SPONSOR_URL`/`LAI_BMC_URL`, `LAI_SESSION_HOURS`. `LAI_UPDATE_REPO=off` zet de
-updatecheck uit. De root-helper start, stopt en herstart alleen de units in
+updatecheck uit. Nieuw in 0.5.0: `LAI_SECRET_KEY` (verzegelt de MFA-sleutels in de database, de installer maakt hem),
+`LAI_OIDC_TRUST_MFA=1` (SSO-login slaat de eigen MFA over, alleen als je identiteitsprovider MFA afdwingt),
+`LAI_PROXY_KEY` en `LAI_FORWARDED_ALLOW_IPS` = het adres van je reverse proxy (`*` wordt genegeerd). De root-helper start, stopt en herstart alleen de units in
 `/etc/lokale-ai/units.allow` (één per regel, van root; de installer schrijft hem één keer met de diensten die
 de app al beheerde) en de units uit de meegeleverde catalogus zoals `ollama.service`. Systeemunits (netwerk,
 SSH, firewall, VPN, opslag, …) worden altijd geweigerd, net als elke unit met een woord uit

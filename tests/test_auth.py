@@ -272,3 +272,33 @@ def test_update_dir_outside_data_dir(tmp_path, monkeypatch):
     assert s.update_log.parent == tmp_path / "upd" and s.update_status.parent == tmp_path / "upd"
     monkeypatch.delenv("LAI_UPDATE_DIR")
     assert s.update_dir in (s.data_dir, __import__("pathlib").Path("/var/lib/lokale-ai-update"))
+
+
+def test_mfa_seed_sealed_and_forced_password_change(client, settings):
+    from lokaleai.auth import bootstrap_admin, seal_plain_seeds
+    from lokaleai.security import needs_rehash
+
+    c = client.ctx
+    c.settings.admin_user, c.settings.admin_password = "boot", "installer pw 123"
+    bootstrap_admin(c)
+    # The installer's password must be replaced before anything else works.
+    assert client.post("/api/auth/login", json={"username": "boot", "password": "installer pw 123"}).status_code == 200
+    assert client.get("/api/auth/status").json()["user"]["must_change_pw"] is True
+    assert client.get("/api/plugins").json()["detail"] == "password_change_required"
+    r = client.post("/api/auth/password", json={"current": "installer pw 123", "new": "installer pw 123"})
+    assert r.status_code == 400
+    assert client.post("/api/auth/password", json={"current": "installer pw 123", "new": "a fresh password"}).status_code == 200
+    assert client.get("/api/plugins").status_code == 200
+
+    # MFA seed: stored sealed when a key is set; older plain seeds are sealed at start.
+    secret = client.post("/api/auth/totp/begin", json={"password": "a fresh password"}).json()["secret"]
+    assert client.post("/api/auth/totp/confirm", json={"code": totp_now(secret, time.time() - 30)}).status_code == 200
+    assert c.db.one("SELECT totp_secret FROM users WHERE username='boot'")["totp_secret"] == secret
+    c.settings.secret_key = "k" * 43
+    seal_plain_seeds(c)
+    stored = c.db.one("SELECT totp_secret FROM users WHERE username='boot'")["totp_secret"]
+    assert stored.startswith("enc1:") and secret not in stored
+    client.post("/api/auth/logout")
+    client.post("/api/auth/login", json={"username": "boot", "password": "a fresh password"})
+    assert client.post("/api/auth/mfa", json={"code": totp_now(secret)}).status_code == 200
+    assert needs_rehash("scrypt$1024$8$1$x$y") and not needs_rehash(c.db.one("SELECT pw_hash FROM users")["pw_hash"])

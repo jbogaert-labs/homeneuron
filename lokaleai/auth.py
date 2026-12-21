@@ -27,7 +27,17 @@ from .context import (
     session_cookie,
     session_cookie_name,
 )
-from .security import hash_password, new_totp_secret, token_hash, totp_counter, totp_uri, verify_password
+from .security import (
+    hash_password,
+    needs_rehash,
+    new_totp_secret,
+    seal,
+    token_hash,
+    totp_counter,
+    totp_uri,
+    unseal,
+    verify_password,
+)
 
 log = logging.getLogger("lokaleai.auth")
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -72,11 +82,28 @@ def _fail(*keys: str) -> None:
             _FAILS.setdefault(key, []).append(now)
 
 
+def _seed(c: Context, row) -> str | None:
+    """The user's TOTP seed, unsealed. None when it cannot be read (e.g. LAI_SECRET_KEY changed)."""
+    try:
+        return unseal(row["totp_secret"], c.settings.secret_key)
+    except (ValueError, TypeError):
+        log.error("MFA seed of a user cannot be unsealed: check LAI_SECRET_KEY (or reset MFA with the admin CLI)")
+        return None
+
+
+def seal_plain_seeds(c: Context) -> None:
+    """Seal MFA seeds stored by older versions once a key is set."""
+    if not c.settings.secret_key:
+        return
+    for r in c.db.all("SELECT id,totp_secret FROM users WHERE totp_secret IS NOT NULL AND totp_secret NOT LIKE 'enc1:%'"):
+        c.db.execute("UPDATE users SET totp_secret=? WHERE id=?", (seal(r["totp_secret"], c.settings.secret_key), r["id"]))
+
+
 def bootstrap_admin(c: Context) -> None:
     s = c.settings
     if s.admin_user and s.admin_password and not c.db.one("SELECT 1 FROM users LIMIT 1"):
         c.db.execute(
-            "INSERT INTO users(username,pw_hash,role,created) VALUES(?,?,?,?)",
+            "INSERT INTO users(username,pw_hash,role,created,must_change_pw) VALUES(?,?,?,?,1)",
             (_norm(s.admin_user), hash_password(s.admin_password), "admin", time.time()),
         )
         c.db.audit("system", "bootstrap_admin", {"username": s.admin_user})
@@ -211,6 +238,8 @@ def login(body: LoginIn, request: Request, response: Response, c: Context = Depe
         _fail(ip_key, f"{ip}:{username.lower()}", acct_key)
         c.db.audit(username[:64], "login_failed", {"ip": ip})
         raise HTTPException(401, "invalid_credentials")
+    if needs_rehash(row["pw_hash"]):  # older, cheaper hash: upgrade it now that the password is known
+        c.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(body.password), row["id"]))
     _new_session(c, response, row["id"], mfa_ok=not row["totp_enabled"])
     c.db.audit(username, "login", {"ip": ip})
     return {"mfa_required": bool(row["totp_enabled"])}
@@ -225,7 +254,8 @@ def mfa(body: CodeIn, request: Request, c: Context = Depends(ctx)):
     if _rate_limited(key):
         raise HTTPException(429, "too_many_attempts")
     row = c.db.one("SELECT totp_secret,totp_last FROM users WHERE id=?", (user.id,))
-    step = totp_counter(row["totp_secret"], body.code, after=row["totp_last"] or 0) if row and row["totp_secret"] else None
+    seed = _seed(c, row) if row and row["totp_secret"] else None
+    step = totp_counter(seed, body.code, after=row["totp_last"] or 0) if seed else None
     if step is None:
         _fail(key)
         c.db.audit(user.username, "mfa_failed", {"ip": client_ip(request)})
@@ -277,7 +307,10 @@ def totp_confirm(body: CodeIn, request: Request, user: User = Depends(current_us
     step = totp_counter(pending[0], body.code) if pending and time.time() - pending[1] <= 600 else None
     if step is None:
         raise HTTPException(400, "invalid_code")
-    c.db.execute("UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?", (pending[0], step, user.id))
+    c.db.execute(
+        "UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?",
+        (seal(pending[0], c.settings.secret_key), step, user.id),
+    )
     c.db.execute("UPDATE sessions SET mfa_ok=1 WHERE token=?", (_session_hash(request),))
     c.db.audit(user.username, "totp_enabled")
     return {"ok": True}
@@ -291,7 +324,9 @@ class PasswordIn(BaseModel):
 @router.post("/password")
 def change_password(body: PasswordIn, request: Request, user: User = Depends(current_user), c: Context = Depends(ctx)):
     _check_password(c, user, body.current)
-    c.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(body.new), user.id))
+    if secrets.compare_digest(body.new, body.current):
+        raise HTTPException(400, "password_unchanged")
+    c.db.execute("UPDATE users SET pw_hash=?, must_change_pw=0 WHERE id=?", (hash_password(body.new), user.id))
     # Other sessions (another browser, a stolen cookie) end with the old password.
     c.db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, _session_hash(request)))
     unlinked = _drop_oidc_link(c, user, "password_changed")
@@ -364,7 +399,8 @@ def oidc_link(body: LinkIn, request: Request, user: User = Depends(current_user)
         raise HTTPException(409, "oidc_already_linked")
     _check_password(c, user, body.password)
     if row and row["totp_enabled"]:
-        step = totp_counter(row["totp_secret"], body.code, after=row["totp_last"] or 0)
+        seed = _seed(c, row)
+        step = totp_counter(seed, body.code, after=row["totp_last"] or 0) if seed else None
         if step is None:
             _fail(f"reauth:{user.id}")
             raise HTTPException(400, "invalid_code")
@@ -581,7 +617,7 @@ def reset_password(user_id: int, body: ResetPasswordIn, admin: User = Depends(re
     if user_id == admin.id:
         raise HTTPException(400, "cannot_reset_self")
     row = _target(c, user_id)
-    c.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(body.password), user_id))
+    c.db.execute("UPDATE users SET pw_hash=?, must_change_pw=1 WHERE id=?", (hash_password(body.password), user_id))
     c.db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
     c.db.audit(admin.username, "user_password_reset", {"username": row["username"]})
     return {"ok": True}

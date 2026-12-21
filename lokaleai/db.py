@@ -80,6 +80,10 @@ MIGRATIONS: list[str] = [
         version TEXT
     );
     """,
+    # 2: forced password change (first admin from the installer, or a password set by someone else).
+    """
+    ALTER TABLE users ADD COLUMN must_change_pw INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

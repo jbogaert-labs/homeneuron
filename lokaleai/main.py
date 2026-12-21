@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, crash, updates
-from .auth import bootstrap_admin, ensure_setup_token, users_router
+from .auth import bootstrap_admin, ensure_setup_token, seal_plain_seeds, users_router
 from .auth import router as auth_router
 from .config import OFFICIAL_REPO, Settings
 from .context import Context, User, ctx, current_user, require_admin, setting_lock
@@ -69,6 +69,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
     c.plugins = PluginRegistry(c)
     app.state.ctx = c
     bootstrap_admin(c)
+    seal_plain_seeds(c)
     ensure_setup_token(c)
     crash.install(app, c)
 
