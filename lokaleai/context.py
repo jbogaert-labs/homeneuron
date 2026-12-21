@@ -18,6 +18,16 @@ if TYPE_CHECKING:
     from .plugins import PluginRegistry
 
 SESSION_COOKIE = "lai_session"
+# Over HTTPS the cookie gets the __Host- prefix: Secure, Path=/ and no Domain are then enforced by the browser.
+SECURE_SESSION_COOKIE = "__Host-lai_session"
+
+
+def session_cookie_name(settings) -> str:
+    return SECURE_SESSION_COOKIE if settings.secure_cookies else SESSION_COOKIE
+
+
+def session_cookie(request: Request) -> str | None:
+    return request.cookies.get(session_cookie_name(ctx(request).settings))
 
 
 @dataclass
@@ -89,7 +99,7 @@ def _load_user(c: Context, token: str | None) -> User | None:
 
 
 def optional_user(request: Request) -> User | None:
-    return _load_user(ctx(request), request.cookies.get(SESSION_COOKIE))
+    return _load_user(ctx(request), session_cookie(request))
 
 
 def current_user(request: Request) -> User:

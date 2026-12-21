@@ -303,6 +303,14 @@ PYEOF
   fi
 done
 
+# Older settings files set LAI_SECURE_COOKIES=0 explicitly. With an https:// public URL that sent the session
+# cookie without Secure; drop the line so the https default (Secure) applies. An explicit --set still wins.
+if grep -qE '^LAI_PUBLIC_URL=https://' "$ENVF" && grep -qx 'LAI_SECURE_COOKIES=0' "$ENVF" \
+  && ! grep -q '^LAI_SECURE_COOKIES=' <<<"$(printf '%s\n' "${SETS[@]}")"; then
+  sed -i 's/^LAI_SECURE_COOKIES=0$/# LAI_SECURE_COOKIES=0  (off since 0.5.0: cookies are Secure with an https public URL)/' "$ENVF"
+  say "$(t "Session cookie is now Secure (HTTPS only): log in via $(grep -E '^LAI_PUBLIC_URL=' "$ENVF" | cut -d= -f2-)." "Sessiecookie is nu Secure (alleen HTTPS): meld aan via $(grep -E '^LAI_PUBLIC_URL=' "$ENVF" | cut -d= -f2-).")"
+fi
+
 # First install without --admin-user: ask for a name on the terminal (also works for curl | bash), never
 # silently keep the well-known "admin" when someone is there to answer.
 if [[ $FIRST == 1 && -z $ADMIN_USER ]] && { exec 3</dev/tty; } 2>/dev/null; then

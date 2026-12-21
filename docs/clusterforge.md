@@ -35,7 +35,7 @@ The role pins a version (spec parameter `version`, e.g. `0.4.0`), never `latest`
 | `version` | latest tested | release tag |
 | `port` | `8095` | `--port` / `LAI_PORT` |
 | `public_url` | empty | `LAI_PUBLIC_URL` (e.g. `https://lokaleai.example`) |
-| `secure_cookies` | `false` | `LAI_SECURE_COOKIES=1` when only served over HTTPS |
+| `secure_cookies` | auto | on when the public URL is https (`LAI_SECURE_COOKIES`) |
 | `oidc_issuer`, `oidc_client_id` | empty | `LAI_OIDC_ISSUER`, `LAI_OIDC_CLIENT_ID` (public client, PKCE) |
 | `oidc_client_secret` | empty, **secret** | `LAI_OIDC_CLIENT_SECRET` (only for confidential clients) |
 | `proxy_enabled` | `false` | `LAI_PROXY_ENABLED` (metering proxy on `LAI_PROXY_PORT`, 11435) |

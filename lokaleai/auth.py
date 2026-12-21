@@ -16,7 +16,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
-from .context import SESSION_COOKIE, Context, User, client_ip, ctx, current_user, optional_user, require_admin
+from .context import (
+    Context,
+    User,
+    client_ip,
+    ctx,
+    current_user,
+    optional_user,
+    require_admin,
+    session_cookie,
+    session_cookie_name,
+)
 from .security import hash_password, new_totp_secret, token_hash, totp_counter, totp_uri, verify_password
 
 log = logging.getLogger("lokaleai.auth")
@@ -107,7 +117,7 @@ def _new_session(c: Context, response: Response, user_id: int, mfa_ok: bool) -> 
         "INSERT INTO sessions(token,user_id,expires,mfa_ok) VALUES(?,?,?,?)", (token_hash(token), user_id, expires, int(mfa_ok))
     )
     response.set_cookie(
-        SESSION_COOKIE,
+        session_cookie_name(c.settings),
         token,
         max_age=c.settings.session_hours * 3600,
         httponly=True,
@@ -118,7 +128,7 @@ def _new_session(c: Context, response: Response, user_id: int, mfa_ok: bool) -> 
 
 
 def _session_hash(request: Request) -> str:
-    return token_hash(request.cookies.get(SESSION_COOKIE) or "")
+    return token_hash(session_cookie(request) or "")
 
 
 class LoginIn(BaseModel):
@@ -165,7 +175,7 @@ def setup(body: SetupIn, request: Request, response: Response, c: Context = Depe
         if c.db.one("SELECT 1 FROM users LIMIT 1"):
             raise HTTPException(409, "already_set_up")
         want = c.state.get("setup_token")
-        if want and not secrets.compare_digest(body.token.strip(), want):
+        if want and not secrets.compare_digest(body.token.strip().encode()[:200], want.encode()):
             _fail(f"ip:{client_ip(request)}")
             raise HTTPException(403, "bad_setup_token")
         username = _norm(body.username)
@@ -228,7 +238,7 @@ def mfa(body: CodeIn, request: Request, c: Context = Depends(ctx)):
 @router.post("/logout")
 def logout(request: Request, response: Response, c: Context = Depends(ctx)):
     c.db.execute("DELETE FROM sessions WHERE token=?", (_session_hash(request),))
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(session_cookie_name(c.settings), path="/", secure=c.settings.secure_cookies)
     return {"ok": True}
 
 
@@ -238,7 +248,7 @@ def logout_all(request: Request, response: Response, user: User = Depends(curren
     # "Sign out everywhere" is the answer to a stolen session: an SSO link made with it must not survive.
     _drop_oidc_link(c, user, "logout_all")
     c.db.audit(user.username, "logout_all")
-    response.delete_cookie(SESSION_COOKIE, path="/")
+    response.delete_cookie(session_cookie_name(c.settings), path="/", secure=c.settings.secure_cookies)
     return {"ok": True}
 
 
@@ -522,7 +532,8 @@ def list_users(admin: User = Depends(require_admin), c: Context = Depends(ctx)):
 @users_router.post("")
 def add_user(body: NewUserIn, admin: User = Depends(require_admin), c: Context = Depends(ctx)):
     username = _norm(body.username)
-    if c.db.one("SELECT 1 FROM users WHERE username=?", (username,)):
+    # "Admin" and "admin" would be two accounts that look the same in the audit log: one is enough.
+    if c.db.one("SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (username,)):
         raise HTTPException(409, "user_exists")
     c.db.execute(
         "INSERT INTO users(username,pw_hash,role,created) VALUES(?,?,?,?)",

@@ -36,7 +36,7 @@ De rol pint een versie (spec-parameter `version`, bv. `0.4.0`), nooit `latest`.
 | `version` | laatst geteste | release-tag |
 | `port` | `8095` | `--port` / `LAI_PORT` |
 | `public_url` | leeg | `LAI_PUBLIC_URL` (bv. `https://lokaleai.example`) |
-| `secure_cookies` | `false` | `LAI_SECURE_COOKIES=1` als de app alleen via HTTPS bereikbaar is |
+| `secure_cookies` | auto | aan als de publieke URL https is (`LAI_SECURE_COOKIES`) |
 | `oidc_issuer`, `oidc_client_id` | leeg | `LAI_OIDC_ISSUER`, `LAI_OIDC_CLIENT_ID` (public client, PKCE) |
 | `oidc_client_secret` | leeg, **geheim** | `LAI_OIDC_CLIENT_SECRET` (alleen voor confidential clients) |
 | `proxy_enabled` | `false` | `LAI_PROXY_ENABLED` (meetproxy op `LAI_PROXY_PORT`, 11435) |
