@@ -224,3 +224,6 @@ def test_container_flag_and_compression(settings):
         assert c.get("/api/plugins").json()["container"] is True
         r = c.get("/app.js", headers={"Accept-Encoding": "gzip"})
         assert r.headers["content-encoding"] == "gzip"
+        # The page itself stays plain, so a reverse proxy can add a stylesheet to it.
+        page = c.get("/", headers={"Accept-Encoding": "gzip"})
+        assert page.status_code == 200 and "content-encoding" not in page.headers

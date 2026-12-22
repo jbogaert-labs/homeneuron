@@ -11,6 +11,7 @@ Two sources:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -18,6 +19,7 @@ import secrets
 import shlex
 import sqlite3
 import time
+from collections import deque
 
 import httpx
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -105,6 +107,22 @@ def _extract_tokens_json(tail: str) -> tuple[int | None, int | None]:
 FIELDS = ("ts", "client", "source", "model", "endpoint", "status", "duration_ms", "prompt_tokens", "completion_tokens")
 
 
+LOG_TIMEOUT_S = 20
+LOG_ROWS = 20000  # per round
+LOG_WINDOW_S = 7 * 86400  # after a longer stop, older lines are left alone
+
+
+def _was_proxied(proxied: dict[str, list[float]], ev: dict) -> bool:
+    """Whether this line in Ollama's log is a request of the proxy (same endpoint, ended at the same moment; the log
+    has whole seconds). Each one counts once, so an app that calls Ollama itself at that moment is still counted."""
+    ends = proxied.get(ev["path"].split("?", 1)[0]) or []
+    near = min(ends, key=lambda t: abs(t - ev["ts"] - 0.5), default=None)
+    if near is None or abs(near - ev["ts"] - 0.5) > 2:
+        return False
+    ends.remove(near)
+    return True
+
+
 def record_many(c: Context, rows: list[dict]) -> None:
     """Store requests in one transaction (one disk write for a whole round of log lines)."""
     if rows:
@@ -149,9 +167,43 @@ def _is(path: str, prefixes: tuple[str, ...]) -> bool:
     return any(p == x or p.startswith(x + "/") for x in prefixes)
 
 
+MODEL_RE = re.compile(rb'"model"\s*:\s*"([^"\\]{1,200})"')
+SNIFF = 64 * 1024
+CLIENT_GONE = 499  # the client hung up before the end (the number nginx uses)
+
+
+class _Sniffer:
+    """Passes a large body on while it arrives, and keeps its start and end: that is where clients put the model name.
+    (A quote inside a text is escaped in JSON, so words in a prompt never look like the field.)"""
+
+    def __init__(self, request: Request):
+        self.request, self.head, self.tail = request, bytearray(), bytearray()
+
+    async def __aiter__(self):
+        async for chunk in self.request.stream():
+            if len(self.head) < SNIFF:
+                self.head += chunk[: SNIFF - len(self.head)]
+            self.tail += chunk[-SNIFF:]
+            del self.tail[:-SNIFF]
+            yield chunk
+
+    def model(self) -> str | None:
+        hit = MODEL_RE.search(self.head)
+        hits = [hit] if hit else list(MODEL_RE.finditer(self.tail))
+        return hits[-1][1].decode(errors="replace") if hits else None
+
+
+def full_name(model) -> str | None:
+    """The model name with its tag, as Ollama lists it."""
+    if not isinstance(model, str) or not model or len(model) > 200:
+        return None
+    return model if ":" in model.rsplit("/", 1)[-1] else model + ":latest"
+
+
 def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
     """ASGI app that forwards everything to Ollama and records usage."""
     proxy = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    counting: set[asyncio.Task] = set()
     upstream = httpx.AsyncClient(base_url=c.settings.ollama_url, timeout=httpx.Timeout(None, connect=10))
 
     @proxy.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"])
@@ -173,9 +225,9 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
             size = max(int(request.headers.get("content-length") or 0), 0)
         except ValueError:
             return JSONResponse({"error": "bad Content-Length"}, status_code=400)
-        model = None
+        model = sniff = None
         if size and size > BODY_PEEK or _is(path, ("api/blobs",)):
-            content = request.stream()  # large uploads pass through without being held in memory
+            content = sniff = _Sniffer(request)  # large uploads pass through without being held in memory
         else:
             content = await request.body()
             if content[:1] == b"{":
@@ -183,25 +235,51 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
                     model = json.loads(content).get("model")
                 except (ValueError, AttributeError):
                     pass
-        if not isinstance(model, str) or len(model) > 200:
-            model = None
-        if model and ":" not in model.rsplit("/", 1)[-1]:
-            model += ":latest"
         # Ask Ollama for an uncompressed answer: the bytes are passed on as they are and the tail is parsed.
         drop = HOP_HEADERS | {"accept-encoding"} | ({"authorization"} if key else set())
-        headers = {k: v for k, v in request.headers.items() if k.lower() not in drop}
+        headers = {k: v for k, v in request.headers.items() if k.lower() not in drop} | {"accept-encoding": "identity"}
         ip = request.client.host if request.client else "?"
         name = client_name(plugin.config(c).get("clients") or {}, ip, request.headers.get("x-client-name"))
         start = time.time()
         req = upstream.build_request(request.method, "/" + path, params=request.query_params, headers=headers, content=content)
-        try:
-            res = await upstream.send(req, stream=True)
-        except httpx.HTTPError as exc:
-            return JSONResponse({"error": f"Ollama not reachable ({type(exc).__name__})"}, status_code=502)
-        tail = bytearray()
         track = request.method == "POST" and not _is(path, NO_TRACK)
 
+        async def count(status: int, tokens: tuple[int | None, int | None] = (None, None)) -> None:
+            if not track:
+                return
+            row = {
+                "ts": start,
+                "client": name,
+                "source": "proxy",
+                "model": full_name(sniff.model() if sniff else model),
+                "endpoint": "/" + path,
+                "status": status,
+                "duration_ms": round((time.time() - start) * 1000, 1),
+                "prompt_tokens": tokens[0],
+                "completion_tokens": tokens[1],
+            }
+            try:
+                await asyncio.to_thread(record_many, c, [row])
+            except sqlite3.Error as exc:
+                log.warning("request not counted: %s", exc)
+
+        send = asyncio.create_task(upstream.send(req, stream=True))
+        try:
+            # Ollama only answers when the first word is there. A client that gives up before that: stop the work too.
+            while not (await asyncio.wait({send}, timeout=1))[0]:
+                if sniff is None and await request.is_disconnected():
+                    await count(CLIENT_GONE)
+                    return Response(status_code=CLIENT_GONE)
+            res = send.result()
+        except httpx.HTTPError as exc:
+            await count(502)
+            return JSONResponse({"error": f"Ollama not reachable ({type(exc).__name__})"}, status_code=502)
+        finally:
+            send.cancel()
+        tail = bytearray()
+
         async def stream():
+            status = CLIENT_GONE  # until the whole answer went through
             try:
                 async for chunk in res.aiter_raw():
                     if track:
@@ -209,25 +287,17 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
                         if len(tail) > TAIL_BYTES:
                             del tail[: len(tail) - TAIL_BYTES]
                     yield chunk
+                status = res.status_code
+            except httpx.HTTPError:
+                status = 502
+                raise
             finally:
+                # As a task of its own: when the client hangs up, this generator is cancelled at its next await.
+                counted = asyncio.create_task(count(status, extract_tokens(bytes(tail).decode(errors="replace"))))
+                counting.add(counted)
+                counted.add_done_callback(counting.discard)
                 await res.aclose()
-                if track:
-                    p, cpl = extract_tokens(bytes(tail).decode(errors="replace"))
-                    row = {
-                        "ts": start,
-                        "client": name,
-                        "source": "proxy",
-                        "model": model,
-                        "endpoint": "/" + path,
-                        "status": res.status_code,
-                        "duration_ms": round((time.time() - start) * 1000, 1),
-                        "prompt_tokens": p,
-                        "completion_tokens": cpl,
-                    }
-                    try:  # in a worker thread; shielded, so a client that hangs up is still counted
-                        await asyncio.shield(asyncio.to_thread(record_many, c, [row]))
-                    except sqlite3.Error as exc:
-                        log.warning("request not counted: %s", exc)
+                await asyncio.shield(counted)
 
         out_headers = {k: v for k, v in res.headers.items() if k.lower() not in HOP_HEADERS}
         if request.method == "HEAD":
@@ -253,6 +323,7 @@ class UsagePlugin(Plugin):
         {
             "key": "clients",
             "type": "json",
+            "shape": "map",
             "default": {},
             "label": {
                 "en": 'Client names per IP: {"10.0.0.5": "HomeCloud-X"}',
@@ -281,6 +352,14 @@ class UsagePlugin(Plugin):
             "proxy_off": "Metering proxy is off: tokens and models are only counted for clients that use the proxy.",
             "proxy_off_short": "metering proxy off",
             "proxy_on": "Metering proxy listens on port",
+            "proxy_error": (
+                "The metering proxy is switched on but does not run: port {port} is used by another program. "
+                "Choose another one with LAI_PROXY_PORT in /etc/lokale-ai.env and restart HomeNeuron."
+            ),
+            "proxy_error_listen": (
+                "The metering proxy is switched on but does not run: it cannot listen on the address in LAI_PROXY_HOST "
+                "(port {port}). Check it in /etc/lokale-ai.env and restart HomeNeuron."
+            ),
             "source": "Source",
             "src_log": "log",
             "src_proxy": "proxy",
@@ -300,6 +379,14 @@ class UsagePlugin(Plugin):
             "proxy_off": "Meetproxy staat uit: tokens en modellen worden alleen geteld voor clients die de proxy gebruiken.",
             "proxy_off_short": "meetproxy uit",
             "proxy_on": "Meetproxy luistert op poort",
+            "proxy_error": (
+                "De meetproxy staat aan maar draait niet: poort {port} is in gebruik door een ander programma. "
+                "Kies een andere met LAI_PROXY_PORT in /etc/lokale-ai.env en herstart HomeNeuron."
+            ),
+            "proxy_error_listen": (
+                "De meetproxy staat aan maar draait niet: hij kan niet luisteren op het adres in LAI_PROXY_HOST "
+                "(poort {port}). Kijk het na in /etc/lokale-ai.env en herstart HomeNeuron."
+            ),
             "source": "Bron",
             "src_log": "log",
             "src_proxy": "proxy",
@@ -312,7 +399,9 @@ class UsagePlugin(Plugin):
         if not cfg.get("read_log"):
             return
         stored = c.db.get_setting("usage.log_since")
-        since = time.time() - 3600 if stored is None else stored
+        now = time.time()
+        since = now - 3600 if stored is None else max(stored, now - LOG_WINDOW_S)
+        proxied = await asyncio.to_thread(self._proxied, c, since) if c.settings.proxy_enabled else None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *shlex.split(c.settings.ollama_log_cmd),
@@ -320,39 +409,73 @@ class UsagePlugin(Plugin):
                 f"@{int(since)}",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
+                limit=1024 * 1024,
             )
-            out, _ = await asyncio.wait_for(proc.communicate(), 20)
-        except Exception:  # noqa: BLE001
+        except (OSError, ValueError):
             return
         seen = set(c.state.get("usage_seen", []))
-        new_seen, newest, rows = [], since, []
-        for line in out.decode(errors="replace").splitlines():
-            ev = parse_gin(line)
-            if not ev or ev["ts"] < since:
-                continue
-            key = line.strip()
-            new_seen.append(key)
-            if key in seen:
-                continue
-            newest = max(newest, ev["ts"])
-            if ev["path"] in NOISE_PATHS or ev["method"] in {"HEAD", "OPTIONS"}:
-                continue
-            if c.settings.proxy_enabled and ev["ip"] in {"127.0.0.1", "::1"}:
-                continue  # counted by the proxy already
-            rows.append(
-                {
-                    "ts": ev["ts"],
-                    "client": client_name(cfg.get("clients") or {}, ev["ip"]),
-                    "source": "log",
-                    "endpoint": ev["path"],
-                    "status": ev["status"],
-                    "duration_ms": ev["duration_ms"],
-                }
-            )
+        new_seen: deque[str] = deque(maxlen=2000)
+        newest, rows = since, []
+
+        async def read() -> None:
+            nonlocal newest
+            while len(rows) < LOG_ROWS:
+                try:
+                    raw = await proc.stdout.readline()
+                except ValueError:  # one line longer than the limit
+                    continue
+                if not raw:
+                    return
+                line = raw.decode(errors="replace")
+                ev = parse_gin(line)
+                if not ev or ev["ts"] < int(since):
+                    continue
+                if proxied is not None and ev["ts"] > now - 3:
+                    return  # the proxy may still be writing this one down: next round
+                key = line.strip()
+                new_seen.append(key)
+                newest = max(newest, ev["ts"])
+                if key in seen or ev["path"] in NOISE_PATHS or ev["method"] in {"HEAD", "OPTIONS"}:
+                    continue
+                if proxied is not None and ev["ip"] in {"127.0.0.1", "::1"} and _was_proxied(proxied, ev):
+                    continue
+                rows.append(
+                    {
+                        "ts": ev["ts"],
+                        "client": client_name(cfg.get("clients") or {}, ev["ip"]),
+                        "source": "log",
+                        "endpoint": ev["path"],
+                        "status": ev["status"],
+                        "duration_ms": ev["duration_ms"],
+                    }
+                )
+
+        # A slow or very long log: keep what was read, stop the command, and go on from there next time.
+        try:
+            await asyncio.wait_for(read(), LOG_TIMEOUT_S)
+        except TimeoutError:
+            log.warning("reading Ollama's log took longer than %s s: going on in the next round", LOG_TIMEOUT_S)
+        finally:
+            if proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+            await proc.wait()
         await asyncio.to_thread(record_many, c, rows)
-        c.state["usage_seen"] = new_seen[-2000:]
+        c.state["usage_seen"] = list(new_seen)
         if newest != stored:
             await asyncio.to_thread(c.db.set_setting, "usage.log_since", newest)
+
+    @staticmethod
+    def _proxied(c: Context, since: float) -> dict[str, list[float]]:
+        """{endpoint: [moment it ended]} of the requests that came through the proxy since then."""
+        out: dict[str, list[float]] = {}
+        for r in c.db.report(
+            "SELECT endpoint, ts + COALESCE(duration_ms,0)/1000 AS ended FROM requests WHERE source='proxy' AND ts>?",
+            (since - 86400,),
+        ):
+            if r["ended"] >= since - 3:
+                out.setdefault(r["endpoint"], []).append(r["ended"])
+        return out
 
     def router(self) -> APIRouter:
         r = APIRouter(tags=["usage"])
@@ -367,13 +490,17 @@ class UsagePlugin(Plugin):
                 (since,),
             )
             return {
-                "proxy": {"enabled": c.settings.proxy_enabled, "port": c.settings.proxy_port},
+                "proxy": {
+                    "enabled": c.settings.proxy_enabled and not c.state.get("proxy_error"),
+                    "port": c.settings.proxy_port,
+                    "error": c.state.get("proxy_error"),
+                },
                 "clients": [
                     {
                         "client": x["client"],
                         "requests": x["requests"],
-                        "tokens_in": x["tin"] or 0,
-                        "tokens_out": x["tout"] or 0,
+                        "tokens_in": x["tin"],  # None = not measured (requests from the log)
+                        "tokens_out": x["tout"],
                         "avg_ms": round(x["avg_ms"] or 0, 1),
                         "total_ms": round(x["total_ms"] or 0, 1),
                         "models": [m for m in (x["models"] or "").split(",") if m],

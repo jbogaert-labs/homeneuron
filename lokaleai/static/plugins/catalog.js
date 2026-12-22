@@ -2,6 +2,25 @@
 const progress = (p, c) => `<p>${c.esc(c.t('busy'))}${p?.pct == null ? '' : ` ${p.pct}%`}</p><div class="bar ${p?.pct == null ? 'wait' : ''}"><div data-pct="${p?.pct ?? 100}"></div></div><p class="muted small mono">${c.esc(p?.line || c.t('starting'))}</p>`;
 const paint = (el) => el.querySelectorAll('[data-pct]').forEach((b) => (b.style.width = `${b.dataset.pct}%`));
 
+// What the admin typed or opened survives a redraw (a job that ends redraws the page).
+function remember(root) {
+  const forms = {};
+  root.querySelectorAll('form[data-key]').forEach((f) => {
+    const values = {};
+    f.querySelectorAll('input[name]').forEach((i) => { if (i.value !== i.defaultValue) values[i.name] = i.value; });
+    forms[f.dataset.key] = { values, open: f.closest('details')?.open };
+  });
+  const purge = [...root.querySelectorAll('[data-purge]')].filter((x) => x.checked).map((x) => x.dataset.key);
+  return () => {
+    root.querySelectorAll('form[data-key]').forEach((f) => {
+      const old = forms[f.dataset.key]; if (!old) return;
+      for (const [k, v] of Object.entries(old.values)) if (f.elements[k]) f.elements[k].value = v;
+      if (old.open && f.closest('details')) f.closest('details').open = true;
+    });
+    root.querySelectorAll('[data-purge]').forEach((x) => (x.checked = purge.includes(x.dataset.key)));
+  };
+}
+
 async function draw(root, c) {
   const d = await c.api('/list');
   const L = (o) => (o && (o[c.lang] || o.en)) || '';
@@ -13,8 +32,8 @@ async function draw(root, c) {
   const dflt = (v) => v[`default_${c.lang}`] ?? v.default;
   const why = d.helper ? '' : ` <span class="muted small">${c.esc(c.t('cannot_here'))}</span>`;
   const updateForm = (m, i) => m.kind === 'native'
-    ? `<details><summary>${c.esc(c.t('update'))}</summary><form data-up="${i}">${(m.env || []).map((v) => field(v, dflt(v), false)).join('')}<p><button class="primary" ${d.helper ? '' : 'disabled'}>${c.esc(c.t('update'))}</button>${why}</p></form></details>`
-    : `<form data-up="${i}"><p><button ${d.helper ? '' : 'disabled'} title="${c.esc(c.t('update_compose'))}">${c.esc(c.t('update'))}</button> <span class="muted">${c.esc(c.t('update_compose'))}</span>${why}</p></form>`;
+    ? `<details><summary>${c.esc(c.t('update'))}</summary><form data-up="${i}" data-key="up-${c.esc(m.id)}">${(m.env || []).map((v) => field(v, dflt(v), false)).join('')}<p><button class="primary" ${d.helper ? '' : 'disabled'}>${c.esc(c.t('update'))}</button>${why}</p></form></details>`
+    : `<form data-up="${i}" data-key="up-${c.esc(m.id)}"><p><button ${d.helper ? '' : 'disabled'} title="${c.esc(c.t('update_compose'))}">${c.esc(c.t('update'))}</button> <span class="muted">${c.esc(c.t('update_compose'))}</span>${why}</p></form>`;
   const pl = (await c.rawApi('/api/plugins')).plugins;
   let html = `<h2>${c.esc(c.t('builtin'))}</h2><div class="grid">${pl.map((p) => `<div class="card"><div class="row"><strong>${c.esc(L(p.name))}</strong> <span class="chip">${c.esc(p.version)}</span><span class="spacer"></span>${c.isAdmin && p.id !== 'catalog' ? `<label class="row"><input type="checkbox" data-pl="${c.esc(p.id)}" ${p.enabled ? 'checked' : ''}> ${c.esc(c.t('on'))}</label>` : ''}</div><p class="muted">${c.esc(L(p.description))}</p></div>`).join('')}</div>`;
   if (c.isAdmin) html += `<p class="muted"><a href="#/admin">${c.esc(c.t('settings_in_admin'))}</a></p>`;
@@ -43,21 +62,24 @@ async function draw(root, c) {
       if (c.isAdmin) {
         const cur = m.installed.env || {};
         h += updateForm(m, i);
-        if (m.kind === 'compose') h += `<details><summary>${c.esc(c.t('settings'))}</summary><form data-cfg="${i}">${(m.env || []).map((v) => field(v, cur[v.key], true)).join('')}<p><button class="primary">${c.esc(c.t('save_restart'))}</button></p></form></details>`;
-        if (m.kind === 'compose') h += `<label class="row"><input type="checkbox" data-purge="${i}"> ${c.esc(c.t('purge'))}</label>`;
+        if (m.kind === 'compose') h += `<details><summary>${c.esc(c.t('settings'))}</summary><form data-cfg="${i}" data-key="cfg-${c.esc(m.id)}">${(m.env || []).map((v) => field(v, cur[v.key], true)).join('')}<p><button class="primary">${c.esc(c.t('save_restart'))}</button></p></form></details>`;
+        if (m.kind === 'compose') h += `<label class="row"><input type="checkbox" data-purge="${i}" data-key="${c.esc(m.id)}"> ${c.esc(c.t('purge'))}</label>`;
         h += `<button class="danger" data-rm="${i}">${c.esc(c.t('remove'))}</button>`;
       }
       return h + '</div>';
     }
-    if (c.isAdmin) h += `<form data-f="${i}">${(m.env || []).map((v) => field(v, dflt(v), false)).join('')}<p><button class="primary" ${d.helper ? '' : 'disabled'}>${c.esc(c.t('install'))}</button>${why}</p></form>`;
+    if (c.isAdmin) h += `<form data-f="${i}" data-key="f-${c.esc(m.id)}">${(m.env || []).map((v) => field(v, dflt(v), false)).join('')}<p><button class="primary" ${d.helper ? '' : 'disabled'}>${c.esc(c.t('install'))}</button>${why}</p></form>`;
     return h + '</div>';
   };
   const here = d.items.map((m, i) => [m, i]).filter(([m]) => onMachine(m));
   const rest = d.items.map((m, i) => [m, i]).filter(([m]) => !onMachine(m));
   if (here.length) html += `<h2>${c.esc(c.t('on_machine'))}</h2><div class="grid">${here.map(([m, i]) => card(m, i)).join('')}</div>`;
   html += `<h2>${c.esc(c.t('available'))}</h2><div class="grid">${rest.map(([m, i]) => card(m, i)).join('')}</div>`;
+  const restore = remember(root);
   root.innerHTML = html;
+  restore();
   paint(root);
+  const again = () => draw(root, c).catch((err) => c.toast(c.errText(err)));
   root.querySelectorAll('[data-pl]').forEach((cb) => (cb.onchange = async () => {
     try { await c.rawApi(`/api/plugins/${cb.dataset.pl}/enabled`, { body: { enabled: cb.checked } }); location.reload(); } catch (err) { c.toast(c.errText(err)); }
   }));
@@ -67,8 +89,9 @@ async function draw(root, c) {
     const env = {}; (m.env || []).forEach((v) => (env[v.key] = f.elements[v.key].value.trim()));
     const size = m.size_gb ? c.t('install_size', { n: m.size_gb }) : '';
     if (!(await c.confirmBox(c.t('install_confirm', { name: L(m.name), size }), c.t('install')))) return;
-    f.querySelector('button').disabled = true;
-    try { await c.api('/install', { body: { id: m.id, env } }); draw(root, c); } catch (err) { c.toast(c.errText(err)); }
+    const btn = f.querySelector('button'); btn.disabled = true;
+    try { await c.api('/install', { body: { id: m.id, env } }); } catch (err) { btn.disabled = false; c.toast(c.errText(err)); return; }
+    again();
   }));
   root.querySelectorAll('form[data-cfg]').forEach((f) => (f.onsubmit = async (e) => {
     e.preventDefault();
@@ -76,21 +99,21 @@ async function draw(root, c) {
     const env = {};
     (m.env || []).forEach((v) => { const val = f.elements[v.key].value.trim(); if (!(v.secret && !val)) env[v.key] = val; });
     const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = c.t('busy');
-    try { await c.api('/configure', { body: { id: m.id, env } }); c.toast(`${L(m.name)} ✓`); } catch (err) { c.toast(c.errText(err)); }
-    draw(root, c);
+    try { await c.api('/configure', { body: { id: m.id, env } }); c.toast(`${L(m.name)} ✓`); delete f.dataset.key; } catch (err) { btn.disabled = false; btn.textContent = c.t('save_restart'); c.toast(c.errText(err)); return; }
+    again();
   }));
   root.querySelectorAll('form[data-up]').forEach((f) => (f.onsubmit = async (e) => {
     e.preventDefault();
     const m = d.items[+f.dataset.up];
     const env = {}; if (m.kind === 'native') (m.env || []).forEach((v) => (env[v.key] = f.elements[v.key].value.trim()));
-    if (!(await c.confirmTyped(c.t('update'), m.id))) return;
-    try { await c.api('/update', { body: { id: m.id, env } }); draw(root, c); } catch (err) { c.toast(c.errText(err)); }
+    if (!(await c.confirmTyped(c.t('update_confirm', { name: L(m.name) }), m.id))) return;
+    try { await c.api('/update', { body: { id: m.id, env } }); again(); } catch (err) { c.toast(c.errText(err)); }
   }));
   root.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = async () => {
     const m = d.items[+b.dataset.rm];
     if (!(await c.confirmTyped(c.t(m.kind === 'native' ? 'remove_confirm_native' : 'remove_confirm'), m.id))) return;
     const purge = root.querySelector(`[data-purge="${b.dataset.rm}"]`)?.checked || false;
-    try { await c.api('/remove', { body: { id: m.id, confirm: m.id, purge } }); draw(root, c); } catch (err) { c.toast(c.errText(err)); }
+    try { await c.api('/remove', { body: { id: m.id, confirm: m.id, purge } }); again(); } catch (err) { c.toast(c.errText(err)); }
   }));
   return d.items.some((m) => m.job && m.job.status === 'running');
 }

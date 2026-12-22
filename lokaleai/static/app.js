@@ -53,7 +53,7 @@ async function api(path, opts = {}) {
   try { data = await res.json(); } catch { /* empty */ }
   if (!res.ok) {
     // Validation errors (422) come as a list: show them as one translated message.
-    const detail = (data && (typeof data.detail === 'string' ? data.detail : res.status === 422 ? 'invalid_input' : JSON.stringify(data.detail))) || (res.status === 404 ? 'not_found' : res.statusText);
+    const detail = (data && (typeof data.detail === 'string' ? data.detail : res.status === 422 ? 'invalid_input' : data.detail && JSON.stringify(data.detail))) || (res.status === 404 ? 'not_found' : `http_error:${res.status}`);
     if (res.status === 401 && !opts.quiet && state.user) {
       // Session ended (expired, logged out elsewhere): forget the user and show the login page.
       state.user = null; clearTimers(); location.hash = '#/login'; start(false).catch(() => {});
@@ -68,15 +68,16 @@ function toast(msg) {
   const el = $('#toast'); el.textContent = msg; el.hidden = false;
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (el.hidden = true), 4000);
 }
-function errText(e) {
+// tr: the texts to look in; a plugin passes its own, which come before those of the app.
+function errText(e, tr = t) {
   const d = String(e?.detail ?? '');
   const i = d.indexOf(':');
   const code = i < 0 ? d : d.slice(0, i);
   const arg = i < 0 ? '' : d.slice(i + 1).trim();
-  if (/^[a-z_0-9]+$/.test(code) && t('err.' + code) !== 'err.' + code) {
-    const tpl = t('err.' + code);
+  if (/^[a-z_0-9]+$/.test(code) && tr('err.' + code) !== 'err.' + code) {
+    const tpl = tr('err.' + code);
     // Codes with a free-form tail (installer output, an error from Ollama): translated text, then the tail.
-    return tpl.includes('{key}') ? t('err.' + code, { key: arg }) : arg ? `${tpl}: ${arg}` : tpl;
+    return tpl.includes('{key}') ? tr('err.' + code, { key: arg }) : arg ? `${tpl}: ${arg}` : tpl;
   }
   return d || String(e);
 }
@@ -261,7 +262,7 @@ function pluginCtx(p) {
   const route = state.route;
   return { api: (path, o) => api(`/api/p/${p.id}${path}`, o), rawApi: api, t: pt, lang, esc, fmt, chart, color, rangePicker, toast, every: (ms, fn) => every(ms, fn, route), confirmTyped, confirmBox, field,
     noOllama: () => `<p class="muted">${esc(t(state.container ? 'no_ollama_docker' : 'no_ollama'))}${state.container ? '' : ` <a href="#/p/catalog">${esc(t('plugins'))}</a>`}</p>`,
-    container: state.container, errText, isAdmin: state.user?.role === 'admin', plugin: p };
+    container: state.container, errText: (e) => errText(e, pt), isAdmin: state.user?.role === 'admin', plugin: p };
 }
 
 async function loadModule(p) {
@@ -392,8 +393,9 @@ function loginPage() {
     return;
   }
   if (s.mfa_pending) {
-    main.innerHTML = `<div class="card login"><h1>${esc(t('mfa_title'))}</h1><form>${field(t('mfa_code'), CODE_INPUT)}<p><button class="primary">${esc(t('verify'))}</button></p><div class="err"></div></form></div>`;
+    main.innerHTML = `<div class="card login"><h1>${esc(t('mfa_title'))}</h1><form>${field(t('mfa_code'), CODE_INPUT)}<p><button class="primary">${esc(t('verify'))}</button></p><div class="err"></div></form><p><button id="other">${esc(t('other_account'))}</button></p></div>`;
     langSwitch();
+    $('#other', main).onclick = async () => { try { await api('/api/auth/logout', { body: {}, quiet: true }); await start(); } catch (err) { $('.err', main).textContent = errText(err); } };
     $('form', main).onsubmit = async (e) => { e.preventDefault(); try { await api('/api/auth/mfa', { body: { code: e.target.c.value }, quiet: true }); await start(); } catch (err) { $('.err', main).textContent = errText(err); } };
     return;
   }
@@ -455,7 +457,7 @@ async function accountPage() {
   $('#all', main).onclick = async () => { await api('/api/auth/logout-all', { body: {}, quiet: true }).catch(() => {}); state.user = null; location.hash = '#/login'; start(false); };
   const lnk = $('#lnk', main);
   if (lnk) lnk.onsubmit = async (e) => { e.preventDefault(); try { const r = await api('/api/auth/oidc/link', { body: { password: e.target.p.value, code: e.target.c ? e.target.c.value : '' } }); location.href = r.url; } catch (err) { $('.err', lnk.parentElement).textContent = errText(err); } };
-  const un = $('#unlink', main); if (un) un.onclick = async () => { await api('/api/auth/oidc/unlink', { body: {} }); await start(); };
+  const un = $('#unlink', main); if (un) un.onclick = async () => { try { await api('/api/auth/oidc/unlink', { body: {} }); await start(); } catch (err) { toast(errText(err)); } };
 }
 
 // ---------------------------------------------------------------- admin --
@@ -505,7 +507,7 @@ async function adminPage() {
   if (data.external_allowed) {
     inst.innerHTML = `<h2>${esc(t('install_plugin'))}</h2><form class="row"><input type="file" name="f" accept=".zip" required><button>${esc(t('install'))}</button></form><p class="muted">${esc(t('install_hint'))}</p><button id="restart">${esc(t('restart'))}</button>`;
     $('form', inst).onsubmit = async (e) => { e.preventDefault(); const fd = new FormData(); fd.append('file', e.target.f.files[0]); try { const r = await api('/api/plugins/install', { form: fd }); toast(t('installed', { id: r.id })); } catch (err) { toast(errText(err)); } };
-    $('#restart', inst).onclick = async () => { await api('/api/restart', { body: {} }); toast(t('restarting')); setTimeout(() => location.reload(), 4000); };
+    $('#restart', inst).onclick = async () => { try { await api('/api/restart', { body: {} }); toast(t('restarting')); setTimeout(() => location.reload(), 4000); } catch (err) { toast(errText(err)); } };
   } else inst.innerHTML = `<p class="muted">${esc(t('external_off'))}</p>`;
 
   const ub = $('#users', main);
@@ -563,6 +565,13 @@ function sponsorCard(u) {
 
 const DOCKER_UPDATE = () => `<pre class="log">docker compose pull &amp;&amp; docker compose up -d</pre><p class="muted small">${esc(t('docker_run_hint'))}</p>`;
 
+// Only "up to date" when the newest version is known; a check that failed says so.
+function versionState(u) {
+  const failed = u.check_failed ? `<p><span class="dot warn"></span>${esc(t('check_failed'))}</p>` : '';
+  if (!u.latest) return failed || `<p class="muted">${esc(t('no_release_info'))}</p>`;
+  return `<p><span class="dot ok"></span>${esc(t('up_to_date'))}</p>${failed}`;
+}
+
 function clusterforgeCard(u) {
   if (u.managed_by !== 'clusterforge') return '';
   const v = u.latest || 'v1.2.3';
@@ -583,25 +592,30 @@ async function updatesPage(route) {
     else if (u.blocked === 'no_update_repo') action = `<p class="muted">${esc(t('no_update_repo'))}</p>`;
     else if (running) action = `<p><span class="dot warn"></span>${esc(t('update_running'))}</p>`;
     else if (u.update_available) action = `<p><span class="dot warn"></span>${esc(t('update_available', { v: u.latest }))}</p><p><button class="primary" id="go">${esc(t('update_start', { v: u.latest }))}</button></p>`;
-    else if (u.latest) action = `<p><span class="dot ok"></span>${esc(t('up_to_date'))}</p>`;
+    else action = versionState(u);
     const notes = u.newer.length
       ? `<h2>${esc(t('changelog'))}</h2>${u.newer.map((r) => `<details ${r === u.newer[0] ? 'open' : ''}><summary><strong>${esc(r.name)}</strong> <span class="muted">${esc(fmt.time(r.published_at))}</span></summary><div class="notes">${renderNotes(r.notes)}</div>${r.url ? `<p><a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(t('release_link'))}</a></p>` : ''}</details>`).join('')}`
-      : u.current_release ? `<details><summary>${esc(t('changelog_current'))}</summary><div class="notes">${renderNotes(u.current_release.notes)}</div></details>` : `<p class="muted">${esc(t('no_release_info'))}</p>`;
+      : u.current_release ? `<details><summary>${esc(t('changelog_current'))}</summary><div class="notes">${renderNotes(u.current_release.notes)}</div></details>` : '';
     box.innerHTML = `<div class="card"><h2>${esc(t('updates_title'))}</h2><div class="stats"><div class="stat"><div class="v">${esc(u.version)}</div><div class="l">${esc(t('current_version'))}</div></div><div class="stat"><div class="v">${esc(u.latest || '–')}</div><div class="l">${esc(t('new_version'))}</div></div><div class="stat"><div class="v small">${esc(u.checked_at ? fmt.time(u.checked_at) : '–')}</div><div class="l">${esc(t('checked_at'))}</div></div></div>${action}<p><button id="chk">${esc(t('check_now'))}</button></p>${notes}</div>
       <div class="card"><div class="row"><h2>${esc(t('update_log'))}</h2><span class="spacer"></span><span id="lst" class="muted"></span></div><pre class="log" id="log"></pre></div>
       ${clusterforgeCard(u)}${sponsorCard(u)}`;
     $('#chk', box).onclick = () => draw(true).catch((e) => toast(errText(e)));
     const go = $('#go', box);
     if (go) go.onclick = async () => {
-      if (!confirm(t('update_confirm', { v: u.latest }))) return;
+      if (!(await confirmBox(t('update_confirm', { v: u.latest }), t('update_start', { v: u.latest })))) return;
       try { await api('/api/updates/start', { body: { confirm: true } }); toast(t('update_running')); await draw(false); } catch (e) { toast(errText(e)); }
     };
     return u;
   };
   await draw(false);
   // Live log: poll new bytes; during the restart the server is briefly gone, polling simply continues.
-  let offset = 0; let lastState = '';
+  let offset = 0; let lastState = ''; let asking = false;
   const tail = async () => {
+    if (asking) return; // a slow answer: asking again would show the same lines twice
+    asking = true;
+    try { await readLog(); } finally { asking = false; }
+  };
+  const readLog = async () => {
     const logEl = $('#log', box); if (!logEl) return;
     let r;
     try { r = await api(`/api/updates/log?offset=${offset}`, { quiet: true }); } catch (e) {
@@ -609,12 +623,12 @@ async function updatesPage(route) {
       $('#lst', box).textContent = [0, 502, 503, 504].includes(e.status) ? t('restarting') : errText(e);
       return;
     }
-    if (r.offset < offset) logEl.textContent = '';
+    if (r.offset < offset || logEl.dataset.note) { logEl.textContent = ''; delete logEl.dataset.note; }
     if (r.text) { logEl.textContent += r.text; logEl.scrollTop = logEl.scrollHeight; }
     offset = r.offset;
     const stt = r.status?.state || (r.pending ? 'pending' : '');
-    $('#lst', box).textContent = stt === 'running' || stt === 'pending' ? t('update_running') : stt === 'done' ? t('update_done') : stt === 'failed' ? t('update_failed') : '';
-    if (!logEl.textContent) logEl.textContent = r.pending ? t('log_waiting') : t('log_empty');
+    $('#lst', box).textContent = stt === 'running' || stt === 'pending' ? t('update_running') : stt === 'done' ? t('update_done') : stt === 'failed' ? t(r.status.message === 'interrupted' ? 'update_interrupted' : 'update_failed') : '';
+    if (!logEl.textContent) { logEl.textContent = r.pending ? t('log_waiting') : t('log_empty'); logEl.dataset.note = '1'; }
     if (lastState && lastState !== stt && (stt === 'done' || stt === 'failed')) {
       await draw(false).catch(() => {});
       offset = 0;
@@ -656,7 +670,7 @@ async function aboutPage() {
   else if (!a.update_repo) upd = `<p class="muted">${esc(t('no_update_repo'))}</p>`;
   else if (a.update_pending) upd = `<p>${esc(t('update_pending'))}</p>`;
   else if (a.update_available) upd = `<p><span class="dot warn"></span>${esc(t('update_available', { v: a.latest }))}</p>`;
-  else upd = `<p><span class="dot ok"></span>${esc(t('up_to_date'))}</p>`;
+  else upd = versionState(a);
   if (a.sandbox_relaxed) upd += `<p><span class="dot warn"></span>${esc(t('sandbox_relaxed'))}</p>`;
   if (admin) upd += `<p><a class="btn" href="#/admin/updates">${esc(t('tab_updates'))} →</a></p>`;
   main.innerHTML = `<h1>${esc(t('about'))}</h1><div class="card"><div class="stats"><div class="stat"><div class="v">${esc(a.version)}</div><div class="l">${esc(t('version'))}</div></div><div class="stat"><div class="v">${esc(a.latest || '–')}</div><div class="l">${esc(t('latest'))}</div></div><div class="stat"><div class="v">${esc(fmt.dur(a.uptime_s))}</div><div class="l">${esc(t('uptime'))}</div></div></div>${upd}</div>
@@ -668,6 +682,7 @@ async function route() {
   clearTimers();
   const r = ++state.route;
   const h = location.hash.split('?')[0] || '#/';
+  if (!state.authStatus) return; // still loading: start() draws the page
   if (!state.user) { renderNav(); loginPage(); return; }
   const pages = ['#/admin', '#/admin/updates', '#/admin/crash', '#/account', '#/about'];
   const active = h.startsWith('#/p/') || pages.includes(h) ? (h.startsWith('#/admin') ? '#/admin' : h) : '#/';
@@ -706,4 +721,4 @@ async function start(navigate = true) {
 
 window.addEventListener('hashchange', route);
 await loadLang();
-start().catch((e) => (main.textContent = String(e)));
+start().catch((e) => (main.textContent = errText(e)));

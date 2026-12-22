@@ -287,7 +287,8 @@ class DB:
         return names
 
     def prune(self, retention_days: int) -> None:
-        cutoff = time.time() - retention_days * 86400
+        # 0 (or less) = keep usage and charts for ever. Single samples still make way for their hourly totals.
+        cutoff = time.time() - retention_days * 86400 if retention_days > 0 else 0
         # The key starts with the series, so clear per series.
         for table, col, before in (
             ("samples", "ts", max(cutoff, time.time() - RAW_HOURS * 3600)),

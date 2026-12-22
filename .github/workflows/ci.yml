@@ -78,11 +78,14 @@ jobs:
           sudo /opt/lokale-ai/current/venv/bin/python -m lokaleai.helper --check | grep -q '"ok": true'
           sudo ./deploy/install.sh --no-firewall --managed-by clusterforge --lang nl
           sudo grep -q '^LAI_MANAGED_BY=clusterforge$' /etc/lokale-ai.env
-          sudo /opt/lokale-ai/current/deploy/install.sh --rollback
+          # The same version twice: there is no earlier one to go back to, and the app keeps running.
+          if sudo /opt/lokale-ai/current/deploy/install.sh --rollback; then exit 1; fi
           curl -fsS http://127.0.0.1:8095/healthz
           sudo /opt/lokale-ai/current/deploy/install.sh --uninstall --purge
           ! systemctl is-active lokale-ai
           test ! -e /opt/lokale-ai && sudo test ! -e /etc/lokale-ai.env
+      - name: Installer scenarios (failed update, ports, firewall choice, rollback)
+        run: sudo tests/installer/run.sh dist/lokale-ai-*/
       - name: Update from an earlier release, and back
         env:
           OLD: "0.6.0"

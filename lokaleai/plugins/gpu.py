@@ -122,6 +122,7 @@ class GpuPlugin(Plugin):
         {
             "key": "slots",
             "type": "json",
+            "shape": "objects",
             "default": [],
             "label": {
                 "en": 'Time slots per clock hour, e.g. [{"name":"Reports","start":0,"end":15}]',
@@ -131,6 +132,7 @@ class GpuPlugin(Plugin):
         {
             "key": "process_labels",
             "type": "json",
+            "shape": "map",
             "default": {},
             "label": {
                 "en": 'Name GPU processes: {"regex": "label"} on command line or cgroup',

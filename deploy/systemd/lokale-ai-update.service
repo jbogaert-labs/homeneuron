@@ -3,6 +3,8 @@ Description=Update HomeNeuron to the latest release
 
 [Service]
 Type=oneshot
+# A stuck update ends by itself, and the web interface can start a new one.
+TimeoutStartSec=1h
 EnvironmentFile=/etc/lokale-ai.env
 WorkingDirectory=/var/lib/lokale-ai-update
 ExecStart=/opt/lokale-ai/current/deploy/update.sh

@@ -62,20 +62,23 @@ export default {
     const box = root.querySelector('#pull');
     box.innerHTML = `<h2>${c.esc(c.t('pull'))}</h2><form class="row"><input name="m" aria-label="${c.esc(c.t('model'))}" placeholder="${c.esc(c.t('pull_hint'))}" required size="32"><button type="button" id="est">${c.esc(c.t('estimate'))}</button><button class="primary">${c.esc(c.t('pull_start'))}</button></form><p id="estout" class="muted"></p>`;
     const form = box.querySelector('form'); const go = form.querySelector('.primary'); const out = box.querySelector('#estout');
-    form.m.oninput = () => { go.disabled = false; out.textContent = ''; };
+    form.m.oninput = () => { out.textContent = ''; };
     box.querySelector('#est').onclick = async () => {
       try {
         const e = await c.api('/estimate', { body: { model: form.m.value.trim() } });
-        out.textContent = `${c.t('est_size')}: ${e.size == null ? c.t('unknown') : c.fmt.bytes(e.size)} · ${c.t('free')}: ${e.free == null ? c.t('unknown') : c.fmt.bytes(e.free)}${e.fits === false ? ' · ⚠ ' + c.t('not_enough') : ''}`;
-        go.disabled = e.fits === false;
+        const text = `${c.t('est_size')}: ${e.size == null ? c.t('unknown') : c.fmt.bytes(e.size)} · ${c.t('free')}: ${e.free == null ? c.t('unknown') : c.fmt.bytes(e.free)}${e.fits === false ? ' · ⚠ ' + c.t('not_enough') : ''}`;
+        if (e.fits === false) offerAnyway(text); else out.textContent = text;
       } catch (err) { out.textContent = c.errText(err); }
     };
+    const offerAnyway = (text) => {
+      out.innerHTML = `${c.esc(text)} <button type="button" id="force">${c.esc(c.t('download_anyway'))}</button>`;
+      box.querySelector('#force').onclick = () => startPull(true);
+    };
     const startPull = async (force) => {
-      try { await c.api('/pull', { body: { model: form.m.value.trim(), force } }); go.disabled = true; tick(); }
-      catch (err) {
-        if (err.detail === 'not_enough_space' && !force) { out.innerHTML = `${c.esc(c.errText(err))} <button type="button" id="force">${c.esc(c.t('download_anyway'))}</button>`; box.querySelector('#force').onclick = () => startPull(true); }
-        else c.toast(c.errText(err));
-      }
+      go.disabled = true;
+      try { await c.api('/pull', { body: { model: form.m.value.trim(), force } }); out.textContent = ''; tick().catch(() => {}); }
+      catch (err) { if (err.detail === 'not_enough_space' && !force) offerAnyway(c.errText(err)); else c.toast(c.errText(err)); }
+      go.disabled = false;
     };
     form.onsubmit = (e) => { e.preventDefault(); startPull(false); };
   },

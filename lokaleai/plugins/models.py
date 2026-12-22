@@ -18,6 +18,8 @@ from . import Plugin
 from .ollama import ollama_get
 
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,199}\Z")  # \Z: "$" would accept a trailing newline
+ENDED = {"success", "error", "cancelled"}
+SHOW_ENDED_S = 600
 REGISTRY = "https://registry.ollama.ai"
 
 
@@ -37,6 +39,15 @@ def ollama_is_local(c: Context) -> bool:
     return host in {"127.0.0.1", "localhost", "::1", ""}
 
 
+def hidden_dirs(mountinfo: str = "/proc/self/mountinfo") -> list[str]:
+    """Directories that systemd covers for this service (ProtectHome=yes: /root, /home, /run/user)."""
+    try:
+        rows = [ln.split() for ln in Path(mountinfo).read_text().splitlines()]
+    except OSError:
+        return []
+    return [r[4] for r in rows if len(r) > 4 and "/systemd/inaccessible/" in r[3]]
+
+
 def disk_free(c: Context) -> int | None:
     """Free bytes on the filesystem holding the models. The models dir itself may not be readable
     for our user (Ollama's home is often 0700), so fall back to the nearest readable parent."""
@@ -45,6 +56,8 @@ def disk_free(c: Context) -> int | None:
     if not ollama_is_local(c) and not c.settings.ollama_models_dir:
         return None
     d = c.settings.ollama_models_dir or "/usr/share/ollama/.ollama/models"
+    if any(Path(d).is_relative_to(h) for h in hidden_dirs()):
+        return None  # systemd hides it from this service: what we would measure is another disk
     for p in (Path(d), *Path(d).parents):
         try:
             return shutil.disk_usage(p).free
@@ -203,16 +216,25 @@ class ModelsPlugin(Plugin):
             if not MODEL_RE.match(body.model):
                 raise HTTPException(400, "bad_model_name")
             pulls = c.state.setdefault("pulls", {})
-            if body.model in pulls and pulls[body.model]["status"] not in {"success", "error", "cancelled"}:
+            before = pulls.get(body.model)
+            if before and before["status"] not in ENDED:
                 raise HTTPException(409, "already_pulling")
+            # Taken before the size check (which waits for the registry), so a second click cannot start it again.
+            pulls[body.model] = {"status": "starting", "completed": 0, "total": 0, "started": time.time(), "by": user.username}
+            fits = None
             if not body.force:
                 try:
-                    est = await estimate_size(c, body.model)
+                    fits = (await estimate_size(c, body.model))["fits"]
                 except HTTPException:
-                    est = {"fits": None}  # unknown to the registry here: let Ollama decide
-                if est["fits"] is False:
-                    raise HTTPException(409, "not_enough_space")
-            pulls[body.model] = {"status": "starting", "completed": 0, "total": 0, "started": time.time(), "by": user.username}
+                    pass  # unknown to the registry here: let Ollama decide
+                except BaseException:
+                    pulls.pop(body.model, None)
+                    raise
+            if fits is False:
+                pulls.pop(body.model, None)
+                if before:
+                    pulls[body.model] = before
+                raise HTTPException(409, "not_enough_space")
             c.db.audit(user.username, "model_pull", {"model": body.model})
             task = asyncio.create_task(_pull(c, body.model))
             c.state.setdefault("pull_tasks", {})[body.model] = task
@@ -229,7 +251,12 @@ class ModelsPlugin(Plugin):
 
         @r.get("/pulls")
         def pulls(_: User = Depends(current_user), c: Context = Depends(ctx)):
-            return c.state.get("pulls", {})
+            # A finished download stays in view for a while, then the list is empty again.
+            now, pulls = time.time(), c.state.get("pulls", {})
+            for name, p in list(pulls.items()):
+                if p["status"] in ENDED and now - p.get("finished", now) > SHOW_ENDED_S:
+                    pulls.pop(name, None)
+            return pulls
 
         @r.post("/delete")
         async def delete(body: DeleteIn, user: User = Depends(require_admin), c: Context = Depends(ctx)):

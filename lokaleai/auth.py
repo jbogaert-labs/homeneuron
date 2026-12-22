@@ -30,6 +30,7 @@ from .context import (
     session_cookie,
     session_cookie_name,
 )
+from .db import DB
 from .qr import qr_path
 from .security import (
     Busy,
@@ -75,6 +76,14 @@ def _check_nobody(password: str) -> bool:
     else:
         _DUMMY.append(hash_password(secrets.token_urlsafe(16)))
     return False
+
+
+def find_user(db: DB, username: str):
+    """The account with this name. Capitals do not matter, like when an account is made; databases from before that
+    rule can hold names that differ only in capitals, so an exact match goes first."""
+    rows = db.all("SELECT * FROM users WHERE username=? COLLATE NOCASE", (username,))
+    exact = [r for r in rows if r["username"] == username]
+    return exact[0] if exact else rows[0] if len(rows) == 1 else None
 
 
 def _norm(username: str) -> str:
@@ -324,7 +333,7 @@ def login(body: LoginIn, request: Request, response: Response, c: Context = Depe
     ip = client_ip(request)
     username = _norm(body.username)
     name = username.lower()
-    row = c.db.one("SELECT id,pw_hash,totp_enabled FROM users WHERE username=?", (username,))
+    row = find_user(c.db, username)
     device = _known_device(c, request, row["id"]) if row else None
     if device:
         attempt = _Attempt((f"device:{device}", _MAX_FAILS))
@@ -346,7 +355,7 @@ def login(body: LoginIn, request: Request, response: Response, c: Context = Depe
     _new_session(c, response, row["id"], mfa_ok=not row["totp_enabled"])
     if not row["totp_enabled"]:
         _remember_device(c, request, response, row["id"])
-    c.db.audit(username, "login", {"ip": ip})
+    c.db.audit(row["username"], "login", {"ip": ip})
     return {"mfa_required": bool(row["totp_enabled"])}
 
 
@@ -358,6 +367,9 @@ def mfa(body: CodeIn, request: Request, response: Response, c: Context = Depends
     attempt = _Attempt((f"mfa:{user.id}", _MAX_FAILS))
     row = c.db.one("SELECT totp_secret,totp_last FROM users WHERE id=?", (user.id,))
     seed = _seed(c, row) if row and row["totp_secret"] else None
+    if row and row["totp_secret"] and not seed:
+        attempt.undo()  # no code can be right: say so instead of "wrong code"
+        raise HTTPException(409, "mfa_seed_unreadable")
     step = totp_counter(seed, body.code, after=row["totp_last"] or 0) if seed else None
     if step is None:
         c.db.audit(user.username, "mfa_failed", {"ip": client_ip(request)})
@@ -531,7 +543,10 @@ def oidc_link(body: LinkIn, request: Request, user: User = Depends(current_user)
     if row and row["totp_enabled"]:
         attempt = _Attempt((f"mfa:{user.id}", _MAX_FAILS))
         seed = _seed(c, row)
-        step = totp_counter(seed, body.code, after=row["totp_last"] or 0) if seed else None
+        if not seed:
+            attempt.undo()
+            raise HTTPException(409, "mfa_seed_unreadable")
+        step = totp_counter(seed, body.code, after=row["totp_last"] or 0)
         if step is None:
             raise HTTPException(400, "invalid_code")
         attempt.undo()

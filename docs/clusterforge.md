@@ -26,7 +26,7 @@ GitHub release of `jbogaert-labs/lokale-ai` (public repo), tag `v<version>`:
   (source + wheels for Python 3.11-3.14 on x86_64 and aarch64)
 * Container image `ghcr.io/jbogaert-labs/lokale-ai:v<version>` (no root helper/catalog inside a container)
 
-The role pins a version (spec parameter `version`, e.g. `0.4.0`), never `latest`.
+The role pins a version (spec parameter `version`, e.g. `0.7.0`), never `latest`.
 
 ## Spec parameters (suggested)
 
@@ -51,7 +51,7 @@ the UI, the API or the audit log.
 ## Install and update (same command)
 
 ```bash
-V=0.4.0
+V=0.7.0
 cd /tmp && curl -fsSLO https://github.com/jbogaert-labs/lokale-ai/releases/download/v$V/lokale-ai-bundle-$V.tar.gz \
   && curl -fsSLO https://github.com/jbogaert-labs/lokale-ai/releases/download/v$V/lokale-ai-bundle-$V.tar.gz.sha256 \
   && sha256sum -c lokale-ai-bundle-$V.tar.gz.sha256 && tar xzf lokale-ai-bundle-$V.tar.gz
@@ -68,7 +68,8 @@ What `install.sh` does, idempotently:
 2. New release in `/opt/lokale-ai/releases/<version>-<timestamp>/` (keeps 3), `current` / `previous` symlinks.
 3. Units `lokale-ai.service` (user `lokaleai`, sandboxed), `lokale-ai-helper.service` (root helper, unix
    socket `/run/lokale-ai-helper/helper.sock`), `lokale-ai-update.path` (self-update, inert when managed).
-4. Opens the web port and the direct HTTPS port in an active ufw for private networks (skip with `--no-firewall`).
+4. Opens the web port and the direct HTTPS port in an active ufw for private networks (skip with `--no-firewall`;
+   later updates keep that choice).
 5. Waits up to 30 s for `/healthz`; if it does not come up it **rolls back automatically** and exits non-zero.
 
 `--managed-by clusterforge` sets `LAI_MANAGED_BY=clusterforge`: the self-update button under
@@ -96,10 +97,12 @@ health gate after install/update and for monitoring. `systemctl is-active lokale
 |---|---|---|
 | `/var/lib/lokale-ai/lokaleai.db` | users, settings, history | `sqlite3 lokaleai.db ".backup /dest/lokaleai.db"` (online, safe while running) |
 | `/etc/lokale-ai.env` | settings + secrets | file copy (keep 0640) |
+| `/etc/lokale-ai/` | `units.allow` and `protected` (what the app may control), `tls/` (certificate) | copy the directory with its permissions |
 | `/var/lib/lokale-ai-services/` | catalog services (compose + `.env` with keys, 0600) | file copy; Docker volumes `lai-<id>_*` hold their data |
 
 Restore: install the same version, stop `lokale-ai`, delete `lokaleai.db-wal` and `lokaleai.db-shm`, put back
-the three paths, start.
+the four paths, start. Always restore the database and `/etc/lokale-ai.env` together: without the same `LAI_SECRET_KEY`
+the MFA secrets cannot be read and MFA has to be reset.
 
 ## Monitoring (Zabbix / ntfy)
 

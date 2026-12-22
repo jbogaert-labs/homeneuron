@@ -16,6 +16,7 @@ import importlib.util
 import io
 import json
 import logging
+import math
 import re
 import shutil
 import sys
@@ -23,7 +24,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException
 
 from ..context import Context, ctx
 from ..db import is_disk_full
@@ -31,6 +32,33 @@ from ..db import is_disk_full
 log = logging.getLogger("lokaleai.plugins")
 
 PLUGIN_ID = re.compile(r"^[a-z][a-z0-9_-]{1,31}\Z")
+
+
+def fits(field: dict[str, Any], value: Any) -> bool:
+    """Whether a value has the type (and for json the shape) that the setting declares."""
+    kind, shape = field.get("type"), field.get("shape")
+    if kind == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if kind != "json":
+        return True
+    if not isinstance(value, (list, dict)):
+        return False
+    try:
+        json.dumps(value, allow_nan=False)
+    except (ValueError, RecursionError):
+        return False
+    if shape == "map":
+        return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
+    if shape == "strings":
+        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+    if shape in ("objects", "named"):
+        if not isinstance(value, list) or not all(isinstance(v, dict) for v in value):
+            return False
+        texts = ("name", "url", "unit", "client", "used_by", "catalog")
+        return shape == "objects" or all(
+            v.get("name") and all(isinstance(v[k], str) for k in texts if v.get(k) is not None) for v in value
+        )
+    return True
 
 
 class Plugin:
@@ -41,7 +69,9 @@ class Plugin:
     default_enabled: bool = True
     interval: int | None = None  # seconds; None = no collector
     order: int = 100
-    # [{key, type: text|number|bool|json|textarea, label:{en,nl}, default}]
+    # [{key, type: text|number|bool|json|textarea, label:{en,nl}, default, shape}]
+    # shape (json only, optional): "map" = {text: text}, "strings" = [text], "objects" = [{...}], "named" = the same,
+    # each with a name. Other values are refused when saved.
     settings_schema: list[dict[str, Any]] = []
     i18n: dict[str, dict[str, str]] = {}
     builtin: bool = True
@@ -55,9 +85,9 @@ class Plugin:
 
     def config(self, c: Context) -> dict[str, Any]:
         stored = c.db.get_setting(f"plugin.{self.id}", {}) or {}
-        out = {f["key"]: f.get("default") for f in self.settings_schema}
-        out.update({k: v for k, v in stored.items() if k in out})
-        return out
+        # A stored value that does not fit (saved by an older version) counts as not set.
+        return {f["key"]: stored[f["key"]] if f["key"] in stored and (stored[f["key"]] is None or fits(f, stored[f["key"]]))
+                else f.get("default") for f in self.settings_schema}  # fmt: skip
 
     def manifest(self, enabled: bool) -> dict[str, Any]:
         return {
@@ -135,17 +165,20 @@ class PluginRegistry:
         stored[pid] = value
         self.c.db.set_setting("plugins.enabled", stored)
 
+    @staticmethod
+    def _guard(pid: str):
+        def guard(c: Context = Depends(ctx)) -> None:
+            if not c.plugins or not c.plugins.is_enabled(pid):
+                raise HTTPException(404, "plugin_disabled")
+
+        return guard
+
     def mount(self, app: FastAPI) -> None:
         for pid, p in self.plugins.items():
             r = p.router()
             if r is None:
                 continue
-
-            def guard(request: Request, _pid: str = pid, c: Context = Depends(ctx)) -> None:
-                if not c.plugins or not c.plugins.is_enabled(_pid):
-                    raise HTTPException(404, "plugin_disabled")
-
-            app.include_router(r, prefix=f"/api/p/{pid}", dependencies=[Depends(guard)])
+            app.include_router(r, prefix=f"/api/p/{pid}", dependencies=[Depends(self._guard(pid))])
 
     async def _loop(self, p: Plugin) -> None:
         while True:
