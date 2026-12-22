@@ -1,6 +1,6 @@
 # HomeNeuron container image. For GPU data, run with the NVIDIA container runtime (--gpus all)
 # so nvidia-smi is available. Without it the GPU plugin shows "no GPU data".
-FROM python:3.13-slim
+FROM python:3.15-slim
 # LAI_MANAGED_BY=docker: no self-update in a container (update by pulling a new image).
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 LAI_DATA_DIR=/data LAI_PORT=8095 LAI_MANAGED_BY=docker
 WORKDIR /app
