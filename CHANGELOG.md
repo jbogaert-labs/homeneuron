@@ -16,7 +16,7 @@
 - User names are no longer case-sensitive when you log in.
 
 ### Fixed
-- Installer: a failed update restores the previous version together with its settings, database and units; a failed first install leaves nothing behind. A port that is in use is refused before anything changes.
+- Installer: a failed update restores the previous version together with its settings, database and units; a failed first install leaves nothing behind. A port that is in use is refused before anything changes. An address in `LAI_HOST` that does not answer no longer keeps the installer waiting for minutes.
 - Updates: an interrupted update no longer blocks the next one, and "up to date" is only shown when the newest version is known.
 - Services: rows that were added or edited by hand, and services that are only down for a moment, are no longer removed. Renamed services do not come back twice, and changes show at once.
 - Catalog: a failed reinstall keeps existing data, a port that another program uses no longer counts as an installed service, and what you typed survives a refresh of the page.

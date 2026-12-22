@@ -96,13 +96,14 @@ PYEOF
 }
 
 health() {
-  local port host
+  local port host end=$((SECONDS + 30))
   port="$(env_get LAI_PORT)"
   host="$(env_get LAI_HOST)"
   # 0.0.0.0 / :: listen everywhere: test on this machine; a specific address is tested on that address.
   case "$host" in ""|0.0.0.0|::|"[::]") host=127.0.0.1 ;; *:*) host="[$host]" ;; esac
-  for _ in $(seq 1 30); do
-    if curl -fsS "http://${host}:${port:-8095}/healthz" >/dev/null 2>&1; then return 0; fi
+  # A time limit on every attempt: an address that nothing answers on would otherwise hold it up for minutes.
+  while ((SECONDS < end)); do
+    if curl -fsS --max-time 5 "http://${host}:${port:-8095}/healthz" >/dev/null 2>&1; then return 0; fi
     sleep 1
   done
   return 1
@@ -672,7 +673,7 @@ fi
 
 # Ollama is not part of HomeNeuron: install it on request, otherwise point the way.
 if [[ $WITH_OLLAMA == 1 ]]; then
-  if curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+  if curl -fsS --max-time 5 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
     say "$(t "Ollama already runs on this machine; left as it is." "Ollama draait al op deze machine; ongemoeid gelaten.")"
   else
     say "$(t "Installing Ollama with the official installer" "Ollama installeren met de officiële installer")"
@@ -683,7 +684,7 @@ if [[ $WITH_OLLAMA == 1 ]]; then
     fi
     rm -f "$OLOG"
   fi
-elif ! curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
+elif ! curl -fsS --max-time 5 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
   say "$(t "Ollama does not answer on 127.0.0.1:11434. Install it under Plugins in the web interface, or run this with --with-ollama." "Ollama antwoordt niet op 127.0.0.1:11434. Installeer het onder Plugins in de webinterface, of voer dit uit met --with-ollama.")"
 fi
 
