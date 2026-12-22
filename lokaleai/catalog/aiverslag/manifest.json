@@ -1,4 +1,4 @@
-{"id": "aiverslag", "kind": "adopt", "protected": true, "name": {"en": "AI report", "nl": "AI-verslag"},
+{"id": "aiverslag", "kind": "adopt", "protected": true, "name": {"en": "LabSentry", "nl": "LabSentry"},
  "description": {"en": "Daily AI reports. Has its own installer and updater; shown here, not managed (protected).", "nl": "Dagelijkse AI-verslagen. Heeft een eigen installer en updater; wordt hier getoond, niet beheerd (beschermd)."},
  "image": "github.com/jbogaert-labs/aiverslag", "size_gb": null, "gpu": false, "port_var": null, "health": "http://127.0.0.1:8088/",
  "detect": {"units": ["aiverslag-web.service", "aiverslag-meldwachter.service"], "ports": [8088]}, "env": []}

@@ -2,7 +2,7 @@
 # docs/<pagina>.md is Engels, docs/<pagina>.nl.md Nederlands (zelfde opbouw als ModLab).
 # deploy/get.sh wordt bij het bouwen als install.sh op de site gezet (de one-liner).
 # Lokaal: pip install -r requirements-docs.txt && cp deploy/get.sh docs/install.sh && mkdocs serve
-site_name: Lokale AI
+site_name: HomeNeuron
 site_description: Run and manage local AI models on your own hardware
 site_url: https://docs.jbogaert.be/lokale-ai/
 repo_url: https://github.com/jbogaert-labs/lokale-ai

@@ -1,9 +1,9 @@
-# ClusterForge-rol: Lokale AI
+# ClusterForge-rol: HomeNeuron
 
 *[English](clusterforge.md)*
 
-Specificatie voor een ClusterForge-rol (CF) of -pakket dat Lokale AI op één host installeert,
-instelt, bijwerkt en back-upt. Lokale AI is een app met **één instantie** (SQLite, praat met de
+Specificatie voor een ClusterForge-rol (CF) of -pakket dat HomeNeuron op één host installeert,
+instelt, bijwerkt en back-upt. HomeNeuron is een app met **één instantie** (SQLite, praat met de
 lokale Ollama en GPU), dus de rol richt zich op één host, niet op een cluster met een VIP. De app moet
 zelfstandig blijven werken als ClusterForge plat ligt: CF voert alleen de stappen hieronder uit, niets
 hangt tijdens het draaien van CF af.
@@ -112,6 +112,6 @@ drie paden terug, start.
 ## Wat de rol niet mag doen
 
 * Docker of Ollama herstarten, of andere apps op de host aanraken (de beschermde lijst in de app houdt
-  de app zelf weg van bv. pentest- en AI-verslagdiensten).
+  de app zelf weg van bv. LabStrike en LabSentry).
 * Modellen ontladen of verwijderen.
 * Geheimen of het eerste beheerderswachtwoord tonen in joblogs.

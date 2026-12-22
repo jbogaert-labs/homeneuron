@@ -1,10 +1,10 @@
-"""Root helper for Lokale AI (runs as its own systemd service, stdlib only).
+"""Root helper for HomeNeuron (runs as its own systemd service, stdlib only).
 
 The web app runs unprivileged. For the few actions that need root it talks to this helper over a
 unix socket (group lokaleai, mode 0660). The helper only knows a fixed set of operations:
 
 * unit     start/stop/restart/status of a systemd unit (denylist for system-critical units)
-* compose  up/stop/restart/down/ps of a stack that Lokale AI installed itself (own folder only)
+* compose  up/stop/restart/down/ps of a stack that HomeNeuron installed itself (own folder only)
 * install  copy a catalog entry (shipped with the release, never sent by the app) into the
            services folder, write its .env from declared variables only, and start it
 * script   run install/update/uninstall.sh of a native catalog entry (e.g. Ollama)
@@ -291,7 +291,7 @@ def handle(cfg: Config, req: dict) -> dict:
     if op == "progress":
         return {"ok": True, "jobs": {sid: dict(job) for sid, job in list(JOBS.items())}}
     if op == "installed":
-        # Stacks Lokale AI installed (folders with a compose.yml), so the app can find back a lost install.
+        # Stacks HomeNeuron installed (folders with a compose.yml), so the app can find back a lost install.
         names = sorted(d.name for d in cfg.services.iterdir() if ID_RE.fullmatch(d.name) and (d / "compose.yml").exists())
         return {"ok": True, "ids": names}
     sid = str(req.get("id", ""))

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download a Lokale AI release from GitHub, verify its checksum and run the installer.
+# Download a HomeNeuron release from GitHub, verify its checksum and run the installer.
 #   curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 #   curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash -s -- --version 0.6.0 --port 8095
 #   curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash -s -- --lang nl   # messages in Dutch
@@ -41,7 +41,7 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 BASE="https://github.com/$REPO/releases/download/v$VERSION"
 F="lokale-ai-bundle-$VERSION.tar.gz"
-say "$(t "Downloading Lokale AI $VERSION" "Lokale AI $VERSION downloaden")"
+say "$(t "Downloading HomeNeuron $VERSION" "HomeNeuron $VERSION downloaden")"
 curl -fsSL -o "$TMP/$F" "$BASE/$F"
 curl -fsSL -o "$TMP/$F.sha256" "$BASE/$F.sha256"
 (cd "$TMP" && sha256sum -c "$F.sha256") || die "$(t "Checksum does not match. Nothing installed." "Checksum klopt niet. Niets geïnstalleerd.")"

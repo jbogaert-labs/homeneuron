@@ -105,7 +105,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
                     await asyncio.wait_for(c.state[task], 5)
         await c.http.aclose()
 
-    app = FastAPI(title="Lokale AI", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app = FastAPI(title="HomeNeuron", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     c = Context(settings=settings, db=DB(settings.db_path), http=httpx.AsyncClient())
     c.plugins = PluginRegistry(c)
     app.state.ctx = c
@@ -332,7 +332,7 @@ def admin_cli(argv: list[str]) -> int:
     """
     from .security import hash_password
 
-    ap = argparse.ArgumentParser(prog="lokale-ai admin", description="Lokale AI account recovery")
+    ap = argparse.ArgumentParser(prog="lokale-ai admin", description="HomeNeuron account recovery")
     ap.add_argument("action", choices=["list", "reset-mfa", "reset-password", "create-admin"])
     ap.add_argument("user", nargs="?")
     a = ap.parse_args(argv)
@@ -418,10 +418,10 @@ def main() -> None:
         sys.exit(admin_cli(sys.argv[2:]))
     ap = argparse.ArgumentParser(
         prog="lokale-ai",
-        description="Lokale AI web server. Settings come from LAI_* environment variables (see docs/install.md).",
+        description="HomeNeuron web server. Settings come from LAI_* environment variables (see docs/install.md).",
         epilog="Account recovery: lokale-ai admin --help",
     )
-    ap.add_argument("--version", action="version", version=f"Lokale AI {__version__}")
+    ap.add_argument("--version", action="version", version=f"HomeNeuron {__version__}")
     ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)

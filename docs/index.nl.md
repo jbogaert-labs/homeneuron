@@ -1,13 +1,17 @@
-# Lokale AI
+# HomeNeuron
 
 Een webinterface om lokale AI-modellen op je eigen hardware te draaien en te beheren: modellen, GPU, gebruik en
 de apps die ze gebruiken. Alles blijft lokaal: geen cloud-AI, geen telemetrie.
 
-![Lokale AI overzicht](assets/screenshots/nl/overview.png)
+![HomeNeuron overzicht](assets/screenshots/nl/overview.png)
 
 !!! warning "Vroege fase"
-    Lokale AI bedient elke dag de AI-functies van mijn andere apps, maar het is jonge software. Verwacht
+    HomeNeuron bedient elke dag de AI-functies van mijn andere apps, maar het is jonge software. Verwacht
     ingrijpende wijzigingen vóór v1.0.
+
+!!! note "Nieuwe naam"
+    HomeNeuron heette tot en met versie 0.6 Lokale AI. De repository, het containerimage, de paden, diensten en
+    instellingen heten nog steeds `lokale-ai`.
 
 ## Installeren in één regel
 
@@ -18,7 +22,7 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
 Zet `-s -- --with-ollama` na `sudo bash` om ook Ollama te installeren. Hetzelfde commando opnieuw draaien werkt
-Lokale AI bij; je instellingen blijven staan. Details, de offline bundel en Docker:
+HomeNeuron bij; je instellingen blijven staan. Details, de offline bundel en Docker:
 [Installatie en beheer](install.nl.md).
 
 | Nederlands | English |

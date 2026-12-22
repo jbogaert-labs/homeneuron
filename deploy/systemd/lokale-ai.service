@@ -1,5 +1,5 @@
 [Unit]
-Description=Lokale AI web interface
+Description=HomeNeuron web interface
 After=network-online.target ollama.service lokale-ai-helper.service
 Wants=network-online.target lokale-ai-helper.service
 

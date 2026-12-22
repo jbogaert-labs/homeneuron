@@ -16,6 +16,8 @@ a { color: var(--accent); text-decoration: none; }
 .nav #menu { display: none; }
 .nav .links { display: flex; flex-direction: column; gap: 2px; flex: 1; }
 .nav .brand { font-weight: 700; font-size: 16px; padding: 4px 10px 14px; }
+.nav .brand small { display: block; font-weight: 400; font-size: 12px; line-height: 1.35; color: var(--muted); }
+.login .tagline { margin-top: -6px; }
 .nav a { color: var(--text); padding: 7px 10px; border-radius: 7px; }
 .nav a.active, .nav a:hover { background: var(--chip); }
 .nav .sep { border-top: 1px solid var(--line); margin: 10px 0; }
@@ -107,6 +109,7 @@ details > summary { cursor: pointer; margin: 4px 0; }
   .app { flex-direction: column; }
   .nav { width: auto; padding: 8px 12px; border-right: 0; border-bottom: 1px solid var(--line); height: auto; max-height: 100vh; z-index: 5; }
   .nav .brand { padding: 4px 2px; }
+  .nav .brand small { font-size: 11px; }
   .nav #menu { display: inline-block; }
   .nav .links { display: none; padding-top: 8px; }
   .nav.open .links { display: flex; }

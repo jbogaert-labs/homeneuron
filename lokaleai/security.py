@@ -153,7 +153,7 @@ def verify_totp(secret: str, code: str, window: int = 1) -> bool:
     return totp_counter(secret, code, window) is not None
 
 
-def totp_uri(secret: str, username: str, issuer: str = "Lokale AI") -> str:
+def totp_uri(secret: str, username: str, issuer: str = "HomeNeuron") -> str:
     from urllib.parse import quote
 
     return f"otpauth://totp/{quote(issuer)}:{quote(username)}?secret={secret}&issuer={quote(issuer)}"

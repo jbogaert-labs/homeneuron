@@ -140,7 +140,7 @@ def issue_url(c: Context, row: dict) -> str | None:
         f"**What happened**\n\n<!-- Describe what you did when this happened. -->\n\n"
         f"**Error**\n\n`{redact(row['message'])}`\n\nSource: `{row['source']}` · seen {row['count']}x\n\n"
         f"```\n{detail}\n```\n\n"
-        f"**Environment**\n\nLokale AI {env['version']} · Python {env['python']} · {env['platform']} ({env['machine']})"
+        f"**Environment**\n\nHomeNeuron {env['version']} · Python {env['python']} · {env['platform']} ({env['machine']})"
         f" · managed by: {c.settings.managed_by or 'self'}\n"
     )
     title = f"Crash: {redact(row['message'])[:90]}"
@@ -186,7 +186,7 @@ def export(fmt: str = "json", _: User = Depends(require_admin), c: Context = Dep
     stamp = time.strftime("%Y%m%d-%H%M%S")
     if fmt == "txt":
         env = environment()
-        lines = [f"Lokale AI crash log, exported {time.strftime('%Y-%m-%d %H:%M:%S')}", json.dumps(env), ""]
+        lines = [f"HomeNeuron crash log, exported {time.strftime('%Y-%m-%d %H:%M:%S')}", json.dumps(env), ""]
         for r in rows:
             when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(r["last_ts"]))
             lines += [

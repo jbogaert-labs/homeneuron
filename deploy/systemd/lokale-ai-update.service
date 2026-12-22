@@ -1,5 +1,5 @@
 [Unit]
-Description=Update Lokale AI to the latest release
+Description=Update HomeNeuron to the latest release
 
 [Service]
 Type=oneshot

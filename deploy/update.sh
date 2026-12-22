@@ -45,7 +45,7 @@ finish() {
 trap finish EXIT
 
 status running "" ""
-log "Lokale AI update started (current version ${FROM:-unknown})."
+log "HomeNeuron update started (current version ${FROM:-unknown})."
 if [[ "${LAI_MANAGED_BY:-}" == "clusterforge" ]]; then
   log "Managed by ClusterForge: self-update refused. Update via ClusterForge."
   exit 1

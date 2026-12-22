@@ -18,7 +18,7 @@ from ..context import Context, User, ctx, current_user, require_admin, setting_l
 from ..helper import call as helper_call
 from ..helper import failure_text
 from . import Plugin
-from .detect import CATALOG, LOCAL_CLIENT, listening_ports, running_units, suggest, unit_matches
+from .detect import CATALOG, LOCAL_CLIENT, all_names, item_names, listening_ports, running_units, suggest, unit_matches
 
 
 class NewService(BaseModel):
@@ -60,7 +60,8 @@ async def probe_known(c: Context, ports: set[int]) -> dict[int, bool]:
 
 def is_protected(svc: dict, protected: list[str]) -> bool:
     """A service is protected when its name or unit contains any protected entry (case-insensitive)."""
-    hay = f"{svc.get('name', '')} {svc.get('unit', '')}".lower()
+    # An app that got a new name stays protected by an entry with its earlier name, and the other way round.
+    hay = " ".join([svc.get("unit") or "", *sorted(all_names([svc.get("name")]))]).lower()
     return any(p and str(p).lower() in hay for p in protected)
 
 
@@ -219,7 +220,7 @@ def known_item(svc: dict) -> dict | None:
     """The discovery catalog entry this service corresponds to (by name or unit)."""
     name = (svc.get("name") or "").lower()
     for item in CATALOG:
-        if item["name"].lower() == name or (svc.get("unit") and unit_matches(svc["unit"], item["units"])):
+        if name in item_names(item) or (svc.get("unit") and unit_matches(svc["unit"], item["units"])):
             return item
     return None
 
@@ -322,7 +323,7 @@ class ServicesPlugin(Plugin):
             "restart": "Restart",
             "protected": "protected",
             "action_confirm": "Type the service name to {action} it.",
-            "managed_by_lai": "installed by Lokale AI",
+            "managed_by_lai": "installed by HomeNeuron",
             "http": "HTTP",
             "unit": "systemd",
             "latency": "Response",
@@ -356,7 +357,7 @@ class ServicesPlugin(Plugin):
             "restart": "Herstarten",
             "protected": "beschermd",
             "action_confirm": "Typ de naam van de dienst om hem te {action}.",
-            "managed_by_lai": "geïnstalleerd door Lokale AI",
+            "managed_by_lai": "geïnstalleerd door HomeNeuron",
             "http": "HTTP",
             "unit": "systemd",
             "latency": "Antwoord",
@@ -423,6 +424,7 @@ class ServicesPlugin(Plugin):
         stored = c.db.get_setting("plugin.services", {}) or {}
         current = [s for s in stored.get("services") or [] if isinstance(s, dict)]
         dismissed = set(stored.get("dismissed") or [])
+        gone = all_names(dismissed)
         before = json.dumps(current, sort_keys=True)
         changes: list[dict] = []
         keep = []
@@ -443,7 +445,7 @@ class ServicesPlugin(Plugin):
                     continue
                 svc["unit"] = ""
                 changes.append({"c": "unit_gone", "n": svc.get("name"), "x": unit})
-            item = next((i for i in CATALOG if i["name"].lower() == (svc.get("name") or "").lower()), None)
+            item = next((i for i in CATALOG if (svc.get("name") or "").lower() in item_names(i)), None)
             if item and svc.get("unit") and item["units"] and not unit_matches(svc["unit"], item["units"]):
                 changes.append({"c": "unit_wrong", "n": svc.get("name"), "x": svc["unit"]})
                 svc["unit"] = ""
@@ -477,7 +479,7 @@ class ServicesPlugin(Plugin):
 
         # Auto-add what discovery recognises with confidence.
         have_units = {s.get("unit") for s in keep if s.get("unit")}
-        have_names = {(s.get("name") or "").lower() for s in keep}
+        have_names = all_names(s.get("name") for s in keep)
         ports = listening_ports()
         found = suggest(ports, await running_units(), [], [], own_ports(c), await probe_known(c, ports))
         for f in found:
@@ -485,7 +487,7 @@ class ServicesPlugin(Plugin):
                 continue
             if f["name"].lower() in have_names or (f["unit"] and f["unit"] in have_units):
                 continue
-            if f["name"] in dismissed or (f["unit"] and f["unit"] in dismissed):
+            if f["name"].lower() in gone or (f["unit"] and f["unit"] in dismissed):
                 continue
             keep.append({"name": f["name"], "url": f["url"], "unit": f["unit"], "client": f["client"] or f["name"]})
             have_names.add(f["name"].lower())
@@ -603,7 +605,7 @@ class ServicesPlugin(Plugin):
             probes = await probe_known(c, ports)
             found = suggest(ports, await running_units(), owners, clients, own_ports(c), probes)
             have = self.config(c).get("services") or []
-            keys = {(s.get("name") or "").lower() for s in have} | {s.get("unit") for s in have if s.get("unit")}
+            keys = all_names(s.get("name") for s in have) | {s.get("unit") for s in have if s.get("unit")}
             keys |= {s.get("url") for s in have if s.get("url")}
             fresh = [f for f in found if f["name"].lower() not in keys and (not f["unit"] or f["unit"] not in keys)
                      and (not f["url"] or f["url"] not in keys)]  # fmt: skip
@@ -664,6 +666,8 @@ class ServicesPlugin(Plugin):
             res["purpose"] = bilingual(svc.get("purpose"), ct.get("purpose")) or auto_purpose(svc)
             if ct.get("name") and svc.get("name") == ct["name"].get("en"):
                 res["label"] = ct["name"]  # shown in the UI language; "name" stays the stable key
+            elif k0 and (svc.get("name") or "") in k0.get("aka", []):
+                res["label"] = k0["name"]  # stored under the earlier name of this app
             res["plugin"] = svc.get("catalog") or plugin_for(svc)
             res["used_by_manual"] = svc.get("used_by") or ""
             res["used_by"] = [u for u in (svc.get("used_by") or "").split(",") if u.strip()]
