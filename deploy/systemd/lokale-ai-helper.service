@@ -1,5 +1,5 @@
 [Unit]
-Description=Lokale AI root helper (start/stop services, install catalog services)
+Description=HomeNeuron root helper (start/stop services, install catalog services)
 Documentation=https://github.com/jbogaert-labs/lokale-ai/blob/main/docs/plugins.md
 After=docker.service
 Before=lokale-ai.service

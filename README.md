@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" alt="Lokale AI" width="96">
+  <img src="docs/assets/logo.svg" alt="HomeNeuron" width="96">
 </p>
 
-<h1 align="center">Lokale AI</h1>
+<h1 align="center">HomeNeuron</h1>
 
 <p align="center">
   <b>A web interface to run and manage local AI models on your own hardware: models, GPU, usage and the apps that use them.</b><br>
@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/overview.png" alt="Lokale AI overview" width="900">
+  <img src="docs/assets/screenshots/overview.png" alt="HomeNeuron overview" width="900">
 </p>
 
 <details>
@@ -41,7 +41,9 @@
 </details>
 
 > [!WARNING]
-> **Early stage.** Lokale AI serves the AI features of my other apps every day, but it is young software. Expect breaking changes before v1.0.
+> **New name.** HomeNeuron was called Lokale AI up to version 0.6. Only the visible name changed: the repository, the container image, paths, services and settings are still called `lokale-ai`.
+
+> **Early stage.** HomeNeuron serves the AI features of my other apps every day, but it is young software. Expect breaking changes before v1.0.
 
 ## Key features
 
@@ -64,14 +66,14 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 On a minimal Debian: `apt install curl` first; as root, leave out `sudo`.
 
 Add `-s -- --with-ollama` after `sudo bash` to install Ollama too. The script downloads the latest release,
-checks its checksum, installs what is missing (`python3-venv`, `curl`) and starts Lokale AI on port 8095.
+checks its checksum, installs what is missing (`python3-venv`, `curl`) and starts HomeNeuron on port 8095.
 Running the same command again updates it; your settings in `/etc/lokale-ai.env` are kept and the database is
 backed up first. The last lines show the address and how to read the first admin password. After the first login
 you choose your own password and set up two-factor authentication with a QR code.
 
 ## Requirements
 
-Lokale AI itself needs about 90 MB of disk and 60 to 80 MB of RAM (0.6.0 on a bare Debian 13), with short peaks of
+HomeNeuron itself needs about 90 MB of disk and 60 to 80 MB of RAM (0.6.0 on a bare Debian 13), with short peaks of
  200 to 330 MB while people log in. Ollama takes about 3 GB of disk; the models are what count.
 
 | | Minimum | Recommended |
@@ -106,7 +108,7 @@ Found a vulnerability? Please **do not** open a public issue. Report it privatel
 
 ## Support the project
 
-Lokale AI is free. If it helps you, you can [💖 sponsor me on GitHub](https://github.com/sponsors/Jonasz1996) or [☕ buy me a coffee](https://buymeacoffee.com/jbogaertlabs). It keeps the updates coming.
+HomeNeuron is free. If it helps you, you can [💖 sponsor me on GitHub](https://github.com/sponsors/Jonasz1996) or [☕ buy me a coffee](https://buymeacoffee.com/jbogaertlabs). It keeps the updates coming.
 
 ## About this project
 

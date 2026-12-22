@@ -1,9 +1,9 @@
-# ClusterForge role: Lokale AI
+# ClusterForge role: HomeNeuron
 
 *[Nederlands](clusterforge.nl.md)*
 
 Specification for a ClusterForge (CF) role/package that installs, configures, updates and backs up
-Lokale AI on one host. Lokale AI is a **single-instance** app (SQLite, talks to the local Ollama and
+HomeNeuron on one host. HomeNeuron is a **single-instance** app (SQLite, talks to the local Ollama and
 GPU), so the role targets one host, not a cluster with a VIP. It must keep working on its own when
 ClusterForge is down: CF only runs the steps below, nothing at runtime depends on CF.
 
@@ -110,6 +110,6 @@ the three paths, start.
 ## What the role must not do
 
 * Restart Docker or Ollama, or touch other apps on the host (the in-app protected list keeps the app
-  itself away from e.g. pentest and AI report services).
+  itself away from e.g. LabStrike and LabSentry).
 * Unload models or delete models.
 * Print secrets or the first admin password in job logs.

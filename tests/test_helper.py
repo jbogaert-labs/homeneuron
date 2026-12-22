@@ -127,6 +127,8 @@ def test_compose_state():
 def test_is_protected():
     prot = ["pentest", "orchestrator", "ai-verslag", "aiverslag"]
     assert is_protected({"name": "Pentest orchestrator"}, prot)
+    assert is_protected({"name": "LabStrike"}, prot) and is_protected({"name": "LabSentry"}, prot)
+    assert is_protected({"name": "AI-verslag"}, ["labsentry"]) and not is_protected({"name": "Ollama"}, prot)
     assert is_protected({"name": "Mijn verslag", "unit": "aiverslag-worker.service"}, prot)
     assert not is_protected({"name": "ComfyUI", "unit": "comfyui.service"}, prot)
 
@@ -147,6 +149,7 @@ def test_service_actions_and_catalog(admin, helper_env):
     )
     s = {x["name"]: x for x in admin.get("/api/p/services/status").json()["services"]}
     assert s["ComfyUI"]["manageable"] and not s["ComfyUI"]["protected"]
+    assert s["Pentest orchestrator"]["label"] == "LabStrike"  # stored under the earlier name
     assert s["Pentest orchestrator"]["protected"] and not s["Pentest orchestrator"]["manageable"]
     assert not s["Alleen URL"]["manageable"]
 

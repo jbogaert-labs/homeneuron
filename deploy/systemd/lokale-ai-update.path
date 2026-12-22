@@ -1,5 +1,5 @@
 [Unit]
-Description=Watch for update requests from the Lokale AI web interface
+Description=Watch for update requests from the HomeNeuron web interface
 
 [Path]
 PathExists=/var/lib/lokale-ai/update.request

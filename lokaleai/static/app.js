@@ -1,4 +1,4 @@
-// Lokale AI shell: login, navigation, i18n, plugin loader and shared UI helpers.
+// HomeNeuron shell: login, navigation, i18n, plugin loader and shared UI helpers.
 const $ = (s, r = document) => r.querySelector(s);
 const main = $('#main');
 const nav = $('#nav');
@@ -292,7 +292,7 @@ function renderNav(active) {
   const items = setupStep() ? [] : [['#/', t('overview')], ...state.plugins.filter((p) => p.enabled).map((p) => [`#/p/${p.id}`, L(p.name)]), null,
     ...(state.user.role === 'admin' ? [['#/admin', t('admin')]] : []), ['#/account', t('account')], ['#/about', t('about')]];
   nav.classList.remove('open');
-  nav.innerHTML = `<div class="top"><div class="brand">Lokale AI</div><button id="menu" aria-expanded="false" aria-controls="links">☰ ${esc(t('menu'))}</button></div><div class="links" id="links">${items.map((x) => (x ? `<a href="${x[0]}" class="${active === x[0] ? 'active' : ''}">${esc(x[1])}</a>` : '<div class="sep"></div>')).join('')}<div class="foot"><span>${esc(state.user.username)}</span><span class="spacer"></span><select id="lang" aria-label="${esc(t('language'))}">${LANGS.map((l) => `<option ${l === lang ? 'selected' : ''}>${l}</option>`).join('')}</select><button id="logout">${esc(t('logout'))}</button></div></div>`;
+  nav.innerHTML = `<div class="top"><div class="brand">HomeNeuron<small>${esc(t('tagline'))}</small></div><button id="menu" aria-expanded="false" aria-controls="links">☰ ${esc(t('menu'))}</button></div><div class="links" id="links">${items.map((x) => (x ? `<a href="${x[0]}" class="${active === x[0] ? 'active' : ''}">${esc(x[1])}</a>` : '<div class="sep"></div>')).join('')}<div class="foot"><span>${esc(state.user.username)}</span><span class="spacer"></span><select id="lang" aria-label="${esc(t('language'))}">${LANGS.map((l) => `<option ${l === lang ? 'selected' : ''}>${l}</option>`).join('')}</select><button id="logout">${esc(t('logout'))}</button></div></div>`;
   $('#menu', nav).onclick = (e) => e.currentTarget.setAttribute('aria-expanded', nav.classList.toggle('open'));
   $('#lang', nav).onchange = async (e) => { lang = e.target.value; localStorage.setItem('lai.lang', lang); await loadLang(); route(); };
   $('#logout', nav).onclick = async () => { await api('/api/auth/logout', { body: {}, quiet: true }).catch(() => {}); state.user = null; state.secret = ''; location.hash = '#/login'; };
@@ -312,7 +312,7 @@ function insecurePage(s) {
   const links = [];
   if (/^https:\/\//i.test(s.public_url)) links.push(`<li><a href="${esc(s.public_url)}">${esc(s.public_url)}</a></li>`);
   if (s.tls_port) { const u = `https://${location.hostname}:${s.tls_port}/`; links.push(`<li><a href="${esc(u)}">${esc(u)}</a><br><span class="muted small">${esc(t('insecure_direct'))}</span></li>`); }
-  main.innerHTML = `<div class="card login"><h1>Lokale AI</h1><p>${esc(t('insecure_page'))}</p><ul>${links.join('')}</ul><p class="muted small">${esc(t('insecure_tunnel', { p: port }))}</p><pre class="log">ssh -L ${esc(port)}:127.0.0.1:${esc(port)} ${esc(location.hostname)}</pre></div>`;
+  main.innerHTML = `<div class="card login"><h1>HomeNeuron</h1><p class="muted tagline">${esc(t('tagline'))}</p><p>${esc(t('insecure_page'))}</p><ul>${links.join('')}</ul><p class="muted small">${esc(t('insecure_tunnel', { p: port }))}</p><pre class="log">ssh -L ${esc(port)}:127.0.0.1:${esc(port)} ${esc(location.hostname)}</pre></div>`;
   langSwitch();
 }
 
@@ -398,7 +398,7 @@ function loginPage() {
     return;
   }
   const sso = s.oidc.enabled ? `<p><a class="btn" href="/api/auth/oidc/start">${esc(t('login_with', { name: s.oidc.label }))}</a></p>` : '';
-  main.innerHTML = `<div class="card login"><h1>Lokale AI</h1><form>${field(t('username'), '<input name="u" required autocomplete="username" autofocus>')}${field(t('password'), '<input name="p" type="password" required autocomplete="current-password">')}<p><button class="primary">${esc(t('login'))}</button></p><div class="err">${qs.get('error') ? esc(t('err.' + qs.get('error'))) : ''}</div></form>${sso}</div>`;
+  main.innerHTML = `<div class="card login"><h1>HomeNeuron</h1><p class="muted tagline">${esc(t('tagline'))}</p><form>${field(t('username'), '<input name="u" required autocomplete="username" autofocus>')}${field(t('password'), '<input name="p" type="password" required autocomplete="current-password">')}<p><button class="primary">${esc(t('login'))}</button></p><div class="err">${qs.get('error') ? esc(t('err.' + qs.get('error'))) : ''}</div></form>${sso}</div>`;
   langSwitch();
   $('form', main).onsubmit = async (e) => {
     e.preventDefault();
@@ -635,11 +635,11 @@ async function crashPage(route) {
     const d = await api('/api/crash');
     if (route !== state.route) return;
     const env = d.environment;
-    const newIssue = d.issue_repo ? `https://github.com/${d.issue_repo}/issues/new?labels=bug&body=${encodeURIComponent(`**What happened**\n\n\n**Environment**\n\nLokale AI ${env.version} · Python ${env.python} · ${env.platform} (${env.machine})`)}` : '';
+    const newIssue = d.issue_repo ? `https://github.com/${d.issue_repo}/issues/new?labels=bug&body=${encodeURIComponent(`**What happened**\n\n\n**Environment**\n\nHomeNeuron ${env.version} · Python ${env.python} · ${env.platform} (${env.machine})`)}` : '';
     box.innerHTML = `<div class="card"><h2>${esc(t('crash_title'))}</h2><p class="muted">${esc(t('crash_text'))}</p>
       <form class="row" id="cs"><label class="row"><input type="checkbox" name="e" ${d.settings.enabled ? 'checked' : ''}> ${esc(t('crash_enable'))}</label><label class="row"><input type="checkbox" name="c" ${d.settings.client_errors ? 'checked' : ''}> ${esc(t('crash_client'))}</label><button>${esc(t('save'))}</button></form>
       <p class="row"><a class="btn" href="/api/crash/export?fmt=json" download>${esc(t('crash_export_json'))}</a><a class="btn" href="/api/crash/export?fmt=txt" download>${esc(t('crash_export_txt'))}</a><button class="danger" id="clr" ${d.crashes.length ? '' : 'disabled'}>${esc(t('crash_clear'))}</button><span class="spacer"></span>${newIssue ? `<a class="btn" href="${esc(newIssue)}" target="_blank" rel="noopener">🐞 ${esc(t('crash_report_new'))}</a>` : ''}</p>
-      <p class="muted small">${esc(t('environment'))}: Lokale AI ${esc(env.version)} · Python ${esc(env.python)} · ${esc(env.platform)} (${esc(env.machine)})</p></div>
+      <p class="muted small">${esc(t('environment'))}: HomeNeuron ${esc(env.version)} · Python ${esc(env.python)} · ${esc(env.platform)} (${esc(env.machine)})</p></div>
       <div class="card">${d.crashes.length ? `<p class="muted small">${esc(t('crash_report_hint'))}</p><table><tr><th>${esc(t('crash_last'))}</th><th>${esc(t('crash_source'))}</th><th>${esc(t('crash_details'))}</th><th class="num">${esc(t('crash_count'))}</th><th></th></tr>${d.crashes.map((c) => `<tr><td>${esc(fmt.time(c.last_ts))}<div class="muted small">v${esc(c.version)}</div></td><td class="mono">${esc(c.source)}</td><td><details><summary>${esc(c.message)}</summary><pre class="log">${esc(c.detail || '')}</pre></details></td><td class="num">${c.count}</td><td>${c.issue_url ? `<a class="btn" href="${esc(c.issue_url)}" target="_blank" rel="noopener">${esc(t('crash_report'))}</a>` : ''}</td></tr>`).join('')}</table>` : `<p class="muted">${esc(t('crash_none'))}</p>`}</div>`;
     $('#cs', box).onsubmit = async (e) => { e.preventDefault(); try { await api('/api/crash/settings', { body: { enabled: e.target.e.checked, client_errors: e.target.c.checked } }); toast(t('saved')); } catch (err) { toast(errText(err)); } };
     $('#clr', box).onclick = async () => { const word = t('crash_clear').split(' ').pop().toLowerCase(); if (!(await confirmTyped(t('crash_clear_confirm'), word))) return; try { await api('/api/crash', { method: 'DELETE' }); draw(); } catch (err) { toast(errText(err)); } };

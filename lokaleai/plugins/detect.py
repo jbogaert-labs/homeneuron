@@ -71,7 +71,8 @@ CATALOG: list[dict] = [
     },
     {
         "key": "pentest",
-        "name": "Pentest orchestrator",
+        "name": "LabStrike",
+        "aka": ["Pentest orchestrator", "Pentest-orchestrator"],  # names in lists of older versions
         "port": 8090,
         "path": "/",
         "text": "pentest",
@@ -83,7 +84,8 @@ CATALOG: list[dict] = [
     },
     {
         "key": "aiverslag",
-        "name": "AI-verslag",
+        "name": "LabSentry",
+        "aka": ["AI-verslag", "AI report"],
         "port": None,
         "path": "/",
         "units": ["aiverslag"],
@@ -106,6 +108,17 @@ AI_UNIT_RE = re.compile(
     r"ollama|aiverslag|whisper|wispr|comfy|webui|vllm|llama|llm|esrgan|upscal|modlab|orchestrator|jarvis|tts|stt|ai[-_]", re.I
 )
 SKIP_PORTS = {22, 25, 53, 111, 123, 631, 4222, 10050}
+
+
+def item_names(item: dict) -> set[str]:
+    """Lower-case names a stored service of this product can have: the current one and earlier ones."""
+    return {n.lower() for n in (item["name"], *item.get("aka", []))}
+
+
+def all_names(names) -> set[str]:
+    """These names in lower case, plus every other name of the products they stand for."""
+    out = {str(n).lower() for n in names if n}
+    return out.union(*(item_names(i) for i in CATALOG if item_names(i) & out))
 
 
 def listening_ports(proc_root: str = "/proc") -> set[int]:

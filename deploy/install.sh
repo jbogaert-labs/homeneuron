@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lokale AI installer. Run as root from an unpacked release bundle:
+# HomeNeuron installer. Run as root from an unpacked release bundle:
 #   sudo ./deploy/install.sh            # new install or update to this bundle
 #   sudo ./deploy/install.sh --rollback # go back to the previous version
 #   sudo ./deploy/install.sh --port 8095 --managed-by clusterforge
@@ -51,7 +51,7 @@ while [[ $# -gt 0 ]]; do
     -h|--help)
       if [[ ${LNG,,} == nl* ]]; then
         cat <<'HELP'
-Lokale AI installer. Voer uit als root vanuit een uitgepakte release-bundel:
+HomeNeuron installer. Voer uit als root vanuit een uitgepakte release-bundel:
   sudo ./deploy/install.sh            # nieuwe installatie of update naar deze bundel
   sudo ./deploy/install.sh --rollback # terug naar de vorige versie (alias: --terug)
   sudo ./deploy/install.sh --port 8095 --managed-by clusterforge
@@ -94,7 +94,7 @@ health() {
 }
 
 port_busy() {
-  # Something other than Lokale AI already listens on the port.
+  # Something other than HomeNeuron already listens on the port.
   systemctl is-active --quiet lokale-ai.service 2>/dev/null && return 1
   if command -v ss >/dev/null; then grep -q . <<<"$(ss -Hltn "sport = :$1" 2>/dev/null)"; return $?; fi
   return 1
@@ -131,7 +131,7 @@ tune_sandbox() {
   fi
   mkdir -p "$(dirname "$DROPIN")"
   {
-    echo "# Written by the Lokale AI installer: this machine refuses part of the service sandbox."
+    echo "# Written by the HomeNeuron installer: this machine refuses part of the service sandbox."
     echo "[Service]"
     if [[ $ns == 226 ]]; then
       printf '%s\n' ProtectSystem=no ProtectHome=no PrivateTmp=no ProtectKernelTunables=no ProtectKernelModules=no \
@@ -156,7 +156,7 @@ start_service() {
 }
 
 if [[ $ACTION == uninstall ]]; then
-  say "$(t "Removing Lokale AI (services installed from the catalog keep running; remove them in the app first)." "Lokale AI wordt verwijderd (diensten uit de catalogus blijven draaien; verwijder die eerst in de app).")"
+  say "$(t "Removing HomeNeuron (services installed from the catalog keep running; remove them in the app first)." "HomeNeuron wordt verwijderd (diensten uit de catalogus blijven draaien; verwijder die eerst in de app).")"
   systemctl disable --now lokale-ai.service lokale-ai-helper.service lokale-ai-update.path 2>/dev/null || true
   rm -f /etc/systemd/system/lokale-ai.service /etc/systemd/system/lokale-ai-helper.service \
     /etc/systemd/system/lokale-ai-update.{path,service}
@@ -305,7 +305,7 @@ PY="$(command -v python3 || true)"
 
 VERSION="$("$PY" -c "import re,sys;print(re.search(r'__version__ = \"([^\"]+)\"', open(sys.argv[1]).read()).group(1))" "$HERE/lokaleai/__init__.py")"
 REL="$PREFIX/releases/$VERSION-$(date +%Y%m%d%H%M%S)"
-say "$(t "Installing Lokale AI $VERSION into $REL" "Lokale AI $VERSION installeren in $REL")"
+say "$(t "Installing HomeNeuron $VERSION into $REL" "HomeNeuron $VERSION installeren in $REL")"
 
 id "$SVC_USER" >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin "$SVC_USER"
 getent group systemd-journal >/dev/null && usermod -aG systemd-journal "$SVC_USER" || true
@@ -406,7 +406,7 @@ make_cert() {
   [[ -n $TLSP && -z "$(env_get LAI_TLS_CERT)" ]] || return 0
   command -v openssl >/dev/null || return 0
   if [[ -f $TLS_DIR/cert.pem ]]; then
-    grep -q "Lokale AI self-signed" <<<"$(openssl x509 -in "$TLS_DIR/cert.pem" -noout -subject 2>/dev/null)" || return 0
+    grep -Eq "(Lokale AI|HomeNeuron) self-signed" <<<"$(openssl x509 -in "$TLS_DIR/cert.pem" -noout -subject 2>/dev/null)" || return 0
     openssl x509 -in "$TLS_DIR/cert.pem" -noout -checkend 7776000 >/dev/null 2>&1 && return 0
   fi
   local host san ip tmp
@@ -418,7 +418,7 @@ make_cert() {
   install -d -o root -g "$SVC_USER" -m 0750 "$TLS_DIR"
   tmp="$(mktemp -d)"
   if (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 825 \
-    -subj "/O=Lokale AI self-signed/CN=$host" -addext "subjectAltName=$san" \
+    -subj "/O=HomeNeuron self-signed/CN=$host" -addext "subjectAltName=$san" \
     -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1); then
     install -o root -g "$SVC_USER" -m 0640 "$tmp/key.pem" "$TLS_DIR/key.pem"
     install -o root -g "$SVC_USER" -m 0644 "$tmp/cert.pem" "$TLS_DIR/cert.pem"
@@ -480,7 +480,7 @@ install -d -o root -g "$SVC_USER" -m 0750 /var/lib/lokale-ai-update
 install -d -o root -g root -m 0755 /etc/lokale-ai
 if [[ ! -f /etc/lokale-ai/protected ]]; then
   {
-    echo "# One name part per line: units containing it are never started/stopped from Lokale AI."
+    echo "# One name part per line: units containing it are never started/stopped from HomeNeuron."
     # An update from a version without this file keeps the names that were built in then.
     [[ $FIRST == 1 ]] || printf '%s\n' pentest orchestrator aiverslag ai-verslag
   } > /etc/lokale-ai/protected
@@ -500,7 +500,7 @@ PYEOF
 )"
   fi
   {
-    echo "# Units Lokale AI may start, stop and restart (one per line). Root-owned: edit as root."
+    echo "# Units HomeNeuron may start, stop and restart (one per line). Root-owned: edit as root."
     printf '%s\n' "$CURRENT" | "$REL/venv/bin/python" -c '
 import sys
 from lokaleai.helper import DENY_RE, PROTECTED_FALLBACK, UNIT_RE
@@ -534,7 +534,7 @@ if [[ -n $ADMIN_PW ]]; then
   printf 'user: %s\npassword: %s\n' "$ADMIN_USER" "$ADMIN_PW" > /root/lokale-ai-admin.txt
 fi
 
-# Ollama is not part of Lokale AI: install it on request, otherwise point the way.
+# Ollama is not part of HomeNeuron: install it on request, otherwise point the way.
 if [[ $WITH_OLLAMA == 1 ]]; then
   if curl -fsS http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
     say "$(t "Ollama already runs on this machine; left as it is." "Ollama draait al op deze machine; ongemoeid gelaten.")"
@@ -543,7 +543,7 @@ if [[ $WITH_OLLAMA == 1 ]]; then
     OLOG="$(mktemp)"
     if ! sh "$HERE/lokaleai/catalog/ollama/install.sh" >"$OLOG" 2>&1; then
       tail -n 5 "$OLOG" >&2
-      say "$(t "Ollama install failed; Lokale AI runs without it. Try again later under Plugins." "Ollama installeren mislukt; Lokale AI draait zonder. Probeer later opnieuw onder Plugins.")"
+      say "$(t "Ollama install failed; HomeNeuron runs without it. Try again later under Plugins." "Ollama installeren mislukt; HomeNeuron draait zonder. Probeer later opnieuw onder Plugins.")"
     fi
     rm -f "$OLOG"
   fi
@@ -564,7 +564,7 @@ URL="$(env_get LAI_PUBLIC_URL)"
 URL="${URL:-http://$IP:$(env_get LAI_PORT)}"
 SUDO=""
 command -v sudo >/dev/null && SUDO="sudo "
-say "$(t "Lokale AI $VERSION is running." "Lokale AI $VERSION draait.")"
+say "$(t "HomeNeuron $VERSION is running." "HomeNeuron $VERSION draait.")"
 say "  $(t "Open:     " "Open:      ") $URL"
 if [[ -n $TLSP && -f $TLS_DIR/cert.pem ]]; then
   say "  $(t "Or direct:" "Of direct: ") https://$IP:$TLSP  $(t "(own certificate: the browser warns once)" "(eigen certificaat: de browser waarschuwt eenmalig)")"

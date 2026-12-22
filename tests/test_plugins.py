@@ -288,7 +288,7 @@ def test_update_repo_defaults(monkeypatch):
 
 def test_static_and_headers(client):
     r = client.get("/")
-    assert r.status_code == 200 and "Lokale AI" in r.text
+    assert r.status_code == 200 and "HomeNeuron" in r.text
     assert "default-src 'self'" in r.headers["content-security-policy"]
     assert client.get("/i18n/nl.json").json()["overview"] == "Overzicht"
     for pid in ["ollama", "models", "gpu", "usage", "services", "catalog"]:
@@ -328,7 +328,7 @@ def test_detect_suggest_and_add(admin, monkeypatch):
     )
     found = admin.get("/api/p/services/detect").json()["found"]
     names = [f["name"] for f in found]
-    assert "Ollama" in names and "ModLab AI worker" in names and "AI-verslag" in names
+    assert "Ollama" in names and "ModLab AI worker" in names and "LabSentry" in names
     assert "jarvis" in names and "Port 9999" in names and "Media" not in names  # clients live under Usage
     assert not any("cron" in n for n in names) and "Port 8095" not in names and "Port 22" not in names
     ol = next(f for f in found if f["name"] == "Ollama")
@@ -419,7 +419,7 @@ def test_services_tidy(admin, monkeypatch):
     assert "openjarvis" not in s and "vLLM / OpenAI-compatible" not in s and "llama.cpp server" not in s
     assert "llm-api" in s and s["llm-api"]["purpose"] == "LLM FastAPI Service"
     assert "ModLab AI worker" in s and s["ModLab AI worker"]["purpose"]["nl"]
-    assert "AI-verslag" in s
+    assert "LabSentry" in s
     assert "192.168.1.30" not in s and "127.0.0.1" not in s  # clients are not services
     assert s["Ollama"]["requests_24h"] == 1
     assert any("192.168.1.30" in u for u in s["Ollama"]["used_by"])  # may carry a reverse-DNS name

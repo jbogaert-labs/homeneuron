@@ -161,14 +161,14 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
             auth = request.headers.get("authorization", "")
             given = request.headers.get("x-lai-proxy-key") or (auth[7:] if auth.lower().startswith("bearer ") else "")
             if not secrets.compare_digest(given.encode(), key.encode()):
-                return JSONResponse({"error": "Lokale AI metering proxy: key required"}, status_code=401)
+                return JSONResponse({"error": "HomeNeuron metering proxy: key required"}, status_code=401)
         # The path is already percent-decoded once; a "%" left over (e.g. api%252Fpull) would be decoded again
         # upstream and could reach another endpoint than the one checked here.
         if "%" in path or "\\" in path:
-            return JSONResponse({"error": "refused by Lokale AI metering proxy (encoded path)"}, status_code=400)
+            return JSONResponse({"error": "refused by HomeNeuron metering proxy (encoded path)"}, status_code=400)
         path = _norm_path(path)  # forward exactly the path that was checked
         if not c.settings.proxy_allow_manage and (_is(path, MANAGE_PATHS) or not (path == "" or _is(path, CLIENT_PATHS))):
-            return JSONResponse({"error": "refused by Lokale AI metering proxy (LAI_PROXY_ALLOW_MANAGE=0)"}, status_code=403)
+            return JSONResponse({"error": "refused by HomeNeuron metering proxy (LAI_PROXY_ALLOW_MANAGE=0)"}, status_code=403)
         try:
             size = max(int(request.headers.get("content-length") or 0), 0)
         except ValueError:
@@ -254,7 +254,10 @@ class UsagePlugin(Plugin):
             "key": "clients",
             "type": "json",
             "default": {},
-            "label": {"en": 'Client names per IP: {"10.0.0.5": "Media"}', "nl": 'Clientnamen per IP: {"10.0.0.5": "Media"}'},
+            "label": {
+                "en": 'Client names per IP: {"10.0.0.5": "HomeCloud-X"}',
+                "nl": 'Clientnamen per IP: {"10.0.0.5": "HomeCloud-X"}',
+            },
         },
         {
             "key": "read_log",

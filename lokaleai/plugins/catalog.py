@@ -19,7 +19,7 @@ from ..context import Context, User, ctx, current_user, require_admin, setting_l
 from ..helper import call as helper_call
 from ..helper import failure_text, value_ok
 from . import Plugin
-from .detect import listening_ports
+from .detect import all_names, listening_ports
 from .services import plugin_for, units_active
 
 CATALOG_DIR = Path(__file__).resolve().parent.parent / "catalog"
@@ -90,7 +90,7 @@ def shown(m: dict, installed: bool, present: dict | None, services: list[dict]) 
     if not (present and present["running"]):
         return False
     # Found by port only: that can be any program, so the Services list has to know it under this name too.
-    names = {str(n).lower() for n in (m.get("name") or {}).values()}
+    names = all_names((m.get("name") or {}).values())
     return any(v == "active" for v in present["units"].values()) or any(
         plugin_for(s) == m["id"] and (s.get("name") or "").lower() in names for s in services
     )
@@ -164,7 +164,7 @@ class CatalogPlugin(Plugin):
             "busy": "Working…",
             "helper_missing": "The root helper is not running, so nothing can be installed. It comes with the installer.",
             "helper_docker": (
-                "Lokale AI runs in a container and cannot install programs on the host. "
+                "HomeNeuron runs in a container and cannot install programs on the host. "
                 "Install Ollama on the host (ollama.com/download) and set LAI_OLLAMA_URL to its address."
             ),
             "cannot_here": "Not possible here: see the message above.",
@@ -208,7 +208,7 @@ class CatalogPlugin(Plugin):
             "busy": "Bezig…",
             "helper_missing": "De root-helper draait niet, dus installeren kan niet. Hij komt mee met de installer.",
             "helper_docker": (
-                "Lokale AI draait in een container en kan geen programma's op de host installeren. "
+                "HomeNeuron draait in een container en kan geen programma's op de host installeren. "
                 "Installeer Ollama op de host (ollama.com/download) en zet LAI_OLLAMA_URL op dat adres."
             ),
             "cannot_here": "Kan hier niet: zie de melding hierboven.",

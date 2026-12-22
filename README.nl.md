@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" alt="Lokale AI" width="96">
+  <img src="docs/assets/logo.svg" alt="HomeNeuron" width="96">
 </p>
 
-<h1 align="center">Lokale AI</h1>
+<h1 align="center">HomeNeuron</h1>
 
 <p align="center">
   <b>Een webinterface om lokale AI-modellen op je eigen hardware te draaien en te beheren: modellen, GPU, gebruik en de apps die ze gebruiken.</b><br>
@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshots/nl/overview.png" alt="Lokale AI overzicht" width="900">
+  <img src="docs/assets/screenshots/nl/overview.png" alt="HomeNeuron overzicht" width="900">
 </p>
 
 <details>
@@ -41,7 +41,9 @@
 </details>
 
 > [!WARNING]
-> **Vroege fase.** Lokale AI bedient elke dag de AI-functies van mijn andere apps, maar het is jonge software. Verwacht ingrijpende wijzigingen vóór v1.0.
+> **Nieuwe naam.** HomeNeuron heette tot en met versie 0.6 Lokale AI. Alleen de zichtbare naam is anders: de repository, het containerimage, de paden, diensten en instellingen heten nog steeds `lokale-ai`.
+
+> **Vroege fase.** HomeNeuron bedient elke dag de AI-functies van mijn andere apps, maar het is jonge software. Verwacht ingrijpende wijzigingen vóór v1.0.
 
 ## Belangrijkste functies
 
@@ -64,14 +66,14 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 Op een kale Debian: eerst `apt install curl`; als root laat je `sudo` weg.
 
 Zet `-s -- --with-ollama` na `sudo bash` om ook Ollama te installeren. Het script haalt de nieuwste release
-op, controleert de checksum, installeert wat ontbreekt (`python3-venv`, `curl`) en start Lokale AI op poort 8095.
+op, controleert de checksum, installeert wat ontbreekt (`python3-venv`, `curl`) en start HomeNeuron op poort 8095.
 Hetzelfde commando opnieuw draaien werkt bij; je instellingen in `/etc/lokale-ai.env` blijven staan en de
 database wordt eerst geback-upt. De laatste regels tonen het adres en hoe je het eerste beheerderswachtwoord leest.
 Na de eerste aanmelding kies je een eigen wachtwoord en stel je tweestapsverificatie in met een QR-code.
 
 ## Vereisten
 
-Lokale AI zelf heeft ongeveer 90 MB schijf en 60 tot 80 MB RAM nodig (0.6.0 op een kale Debian 13), met korte
+HomeNeuron zelf heeft ongeveer 90 MB schijf en 60 tot 80 MB RAM nodig (0.6.0 op een kale Debian 13), met korte
 pieken van 200 tot 330 MB bij het aanmelden. Ollama neemt ongeveer 3 GB schijf; de modellen bepalen de rest.
 
 | | Minimum | Aanbevolen |
@@ -106,7 +108,7 @@ Een kwetsbaarheid gevonden? Open **geen** publieke issue. Meld het privé zoals 
 
 ## Steun het project
 
-Lokale AI is gratis. Heb je er iets aan, dan kan je me [💖 sponsoren op GitHub](https://github.com/sponsors/Jonasz1996) of [☕ trakteren op een koffie](https://buymeacoffee.com/jbogaertlabs). Zo blijven de updates komen.
+HomeNeuron is gratis. Heb je er iets aan, dan kan je me [💖 sponsoren op GitHub](https://github.com/sponsors/Jonasz1996) of [☕ trakteren op een koffie](https://buymeacoffee.com/jbogaertlabs). Zo blijven de updates komen.
 
 ## Over dit project
 

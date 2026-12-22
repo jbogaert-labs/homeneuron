@@ -1,5 +1,5 @@
-# Docs naar GitHub Pages: https://docs.jbogaert.be/lokale-ai/ (met install.sh = deploy/get.sh).
-# Pull request: alleen bouwen (controle). Push naar main of met de hand: bouwen en publiceren.
+# Docs on GitHub Pages: https://docs.jbogaert.be/lokale-ai/ (with install.sh = deploy/get.sh).
+# Pull request: build only, as a check. Push to main or by hand: build and publish.
 name: Docs
 
 on:
@@ -7,19 +7,23 @@ on:
     branches: [main]
     paths: [docs/**, mkdocs.yml, requirements-docs.txt, deploy/get.sh, .github/workflows/docs.yml]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, closed]
     paths: [docs/**, mkdocs.yml, requirements-docs.txt, deploy/get.sh, .github/workflows/docs.yml]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A new push, a merge or closing the pull request stops its older run. Runs on main are never stopped.
 concurrency:
-  group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
@@ -38,6 +42,7 @@ jobs:
     if: github.event_name != 'pull_request'
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       pages: write
       id-token: write
