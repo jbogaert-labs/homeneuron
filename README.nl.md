@@ -15,13 +15,12 @@
   <!-- Activated after the security test round:
   <a href="https://scorecard.dev/viewer/?uri=github.com/jbogaert-labs/lokale-ai"><img src="https://api.scorecard.dev/projects/github.com/jbogaert-labs/lokale-ai/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/jbogaert-labs/lokale-ai/actions/workflows/codeql.yml"><img src="https://github.com/jbogaert-labs/lokale-ai/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
-  <a href="https://www.bestpractices.dev/projects/PROJECT_ID"><img src="https://www.bestpractices.dev/projects/PROJECT_ID/badge" alt="OpenSSF Best Practices"></a>
   -->
 </p>
 
 <p align="center">
-  <a href="docs/install.nl.md"><b>📖 Documentatie</b></a> ·
-  <a href="https://github.com/orgs/jbogaert-labs/discussions">💬 Vragen & ideeën</a> ·
+  <a href="https://docs.jbogaert.be/lokale-ai/index.nl/"><b>📖 Documentatie</b></a> ·
+  <a href="https://github.com/jbogaert-labs/lokale-ai/issues">💬 Vragen & ideeën</a> ·
   <a href="https://github.com/sponsors/Jonasz1996">💖 Sponsor</a> ·
   <a href="https://buymeacoffee.com/jbogaertlabs">☕ Trakteer me op een koffie</a>
 </p>
@@ -51,7 +50,7 @@
 - **GPU-overzicht**: VRAM, belasting, temperatuur en vermogen, welk proces de GPU gebruikt, en een optioneel tijdslotplan.
 - **Gebruik per app**: requests en tokens per client over 1 uur tot 30 dagen, zodat je ziet welke app je AI gebruikt.
 - **Diensten**: status van de AI-diensten op de machine, waarvoor elke dienst dient en wie hem gebruikt, starten/stoppen/herstarten met bevestiging. Beschermde diensten blijven op slot.
-- **Plugins**: AI-diensten installeren met één klik (Ollama, Open WebUI, Whisper, Wyoming Whisper/Piper, ModLab AI-worker), instellingen en API-sleutels later aanpassen. Sleutels blijven op de machine.
+- **Plugins**: AI-diensten installeren met één klik (Ollama, Open WebUI, Whisper, Wyoming Whisper/Piper), instellingen en API-sleutels later aanpassen. Sleutels blijven op de machine.
 - **Alles blijft lokaal**: geen cloud-AI, geen telemetrie. Lokale login met MFA; SSO (OIDC, bv. Authentik) als optionele extra die alleen aan bestaande accounts koppelt.
 - Interface in het Engels en het Nederlands, ingebouwde pagina **Over & updates**.
 
@@ -62,22 +61,26 @@
 curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
+Op een kale Debian: eerst `apt install curl`; als root laat je `sudo` weg.
+
 Zet `-s -- --with-ollama` na `sudo bash` om ook Ollama te installeren. Het script haalt de nieuwste release
 op, controleert de checksum, installeert wat ontbreekt (`python3-venv`, `curl`) en start Lokale AI op poort 8095.
 Hetzelfde commando opnieuw draaien werkt bij; je instellingen in `/etc/lokale-ai.env` blijven staan en de
-database wordt eerst geback-upt. Open `http://<je-server>:8095`, meld aan met het eerste beheerderswachtwoord
-uit `/root/lokale-ai-admin.txt` en stel MFA in onder Account.
+database wordt eerst geback-upt. De laatste regels tonen het adres en hoe je het eerste beheerderswachtwoord leest.
+Na de eerste aanmelding kies je een eigen wachtwoord en stel je tweestapsverificatie in met een QR-code.
 
 ## Vereisten
 
-Gemeten op een Debian 13-LXC: Lokale AI zelf gebruikt in rust ongeveer 80 MB RAM en 3 GB schijf. De modellen bepalen de rest.
+Lokale AI zelf heeft ongeveer 90 MB schijf en 60 tot 80 MB RAM nodig (0.6.0 op een kale Debian 13), met korte
+pieken van 200 tot 330 MB bij het aanmelden. Ollama neemt ongeveer 3 GB schijf; de modellen bepalen de rest.
 
 | | Minimum | Aanbevolen |
 |---|---|---|
 | CPU | 1 core (amd64 of arm64) | 4+ cores |
 | RAM | 512 MB + grootte van het model | 8 GB+ (afhankelijk van het model) |
-| Schijf | 5 GB + modellen | 50 GB+ voor meerdere modellen |
+| Schijf | 200 MB, plus 3 GB voor Ollama en de modellen | 50 GB+ voor meerdere modellen |
 | Software | Linux met systemd, Python 3.11+, Ollama (of `--with-ollama`) | Docker voor de plugins in containers |
+| Proxmox-LXC | unprivileged, met nesting en keyctl aan | |
 | GPU | niet nodig (kleine modellen draaien op de CPU) | NVIDIA-GPU met 8 GB+ VRAM |
 
 Ter vergelijking: `qwen3:0.6b` ≈ 0,5 GB, een 8B-model ≈ 5-6 GB.
@@ -91,6 +94,7 @@ Ter vergelijking: `qwen3:0.6b` ≈ 0,5 GB, een 8B-model ≈ 5-6 GB.
 
 ## Documentatie
 
+[Documentatiesite](https://docs.jbogaert.be/lokale-ai/index.nl/) ·
 [Installatie en beheer](docs/install.nl.md) ·
 [Een plugin schrijven](docs/plugins.nl.md) ·
 [ClusterForge-rol](docs/clusterforge.nl.md) ·
@@ -98,7 +102,7 @@ Ter vergelijking: `qwen3:0.6b` ≈ 0,5 GB, een 8B-model ≈ 5-6 GB.
 
 ## Beveiliging
 
-Een kwetsbaarheid gevonden? Open **geen** publieke issue. Meld het privé zoals beschreven in [SECURITY.md](SECURITY.md).
+Een kwetsbaarheid gevonden? Open **geen** publieke issue. Meld het privé zoals beschreven in [SECURITY.nl.md](SECURITY.nl.md).
 
 ## Steun het project
 

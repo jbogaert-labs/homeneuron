@@ -26,6 +26,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 
 from ..context import Context, ctx
+from ..db import is_disk_full
 
 log = logging.getLogger("lokaleai.plugins")
 
@@ -120,6 +121,7 @@ class PluginRegistry:
                     if p:
                         self.plugins[p.id] = p
         self._tasks: list[asyncio.Task] = []
+        self._disk_full = False
 
     def enabled_map(self) -> dict[str, bool]:
         stored = self.c.db.get_setting("plugins.enabled", {}) or {}
@@ -154,8 +156,14 @@ class PluginRegistry:
             if enabled:
                 try:
                     await p.collect(self.c)
+                    self._disk_full = False
                 except Exception as exc:  # noqa: BLE001
-                    log.warning("collector %s failed: %s", p.id, exc, exc_info=True)
+                    if is_disk_full(exc) or self.c.db.disk_full:
+                        if not self._disk_full:  # once, not every 15 seconds
+                            log.warning("disk full: nothing is measured until there is room again")
+                        self._disk_full = True
+                    else:
+                        log.warning("collector %s failed: %s", p.id, exc, exc_info=True)
             await asyncio.sleep(p.interval or 60)
 
     def start(self) -> None:

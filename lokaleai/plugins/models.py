@@ -158,10 +158,8 @@ class ModelsPlugin(Plugin):
                 tags = await ollama_get(c, "/api/tags")
             except Exception as exc:  # noqa: BLE001
                 return {"reachable": False, "error": type(exc).__name__, "models": [], "free": disk_free(c)}
-            usage = {
-                r["model"]: {"client": r["client"], "ts": r["ts"]}
-                for r in c.db.all("SELECT model, client, MAX(ts) AS ts FROM requests WHERE model IS NOT NULL GROUP BY model")
-            }
+            names = {m.get("name") or "" for m in tags.get("models", [])}
+            usage = await asyncio.to_thread(last_used, c, names | {n.removesuffix(":latest") for n in names})
             models = []
             for m in tags.get("models", []):
                 d = m.get("details", {})
@@ -253,6 +251,16 @@ class ModelsPlugin(Plugin):
             return {"ok": True}
 
         return r
+
+
+def last_used(c: Context, names: set[str]) -> dict[str, dict]:
+    """{model: {client, ts}}: the newest request per model, one index lookup each."""
+    out = {}
+    for name in names:
+        row = c.db.one("SELECT client, ts FROM requests WHERE model=? ORDER BY ts DESC LIMIT 1", (name,))
+        if row:
+            out[name] = {"client": row["client"], "ts": row["ts"]}
+    return out
 
 
 async def estimate_size(c: Context, model: str) -> dict:

@@ -36,6 +36,7 @@ De rol pint een versie (spec-parameter `version`, bv. `0.4.0`), nooit `latest`.
 | `version` | laatst geteste | release-tag |
 | `port` | `8095` | `--port` / `LAI_PORT` |
 | `public_url` | leeg | `LAI_PUBLIC_URL` (bv. `https://lokaleai.example`) |
+| `tls_port` | `port` + 1 | `--set LAI_TLS_PORT=…`; rechtstreekse HTTPS voor als de proxy plat ligt, `0` = uit. Open hem in de firewall als CF die beheert |
 | `secure_cookies` | auto | aan als de publieke URL https is (`LAI_SECURE_COOKIES`) |
 | `oidc_issuer`, `oidc_client_id` | leeg | `LAI_OIDC_ISSUER`, `LAI_OIDC_CLIENT_ID` (public client, PKCE) |
 | `oidc_client_secret` | leeg, **geheim** | `LAI_OIDC_CLIENT_SECRET` (alleen voor confidential clients) |
@@ -68,7 +69,7 @@ Wat `install.sh` doet, idempotent:
 2. Nieuwe release in `/opt/lokale-ai/releases/<versie>-<tijdstempel>/` (houdt er 3), symlinks `current` / `previous`.
 3. Units `lokale-ai.service` (gebruiker `lokaleai`, gesandboxed), `lokale-ai-helper.service` (root-helper,
    unix-socket `/run/lokale-ai-helper/helper.sock`), `lokale-ai-update.path` (zelfupdate, doet niets als CF beheert).
-4. Opent de poort in een actieve ufw voor privénetwerken (overslaan met `--no-firewall`).
+4. Opent de webpoort en de rechtstreekse HTTPS-poort in een actieve ufw voor privénetwerken (overslaan met `--no-firewall`).
 5. Wacht tot 30 s op `/healthz`; komt de app niet op, dan **zet hij automatisch terug** en stopt met een foutcode.
 
 `--managed-by clusterforge` zet `LAI_MANAGED_BY=clusterforge`: de zelfupdateknop onder *Beheer > Updates*
@@ -87,9 +88,9 @@ gezondheidspoort na installeren/bijwerken en voor monitoring. `systemctl is-acti
 
 ## Terugzetten en verwijderen
 
-* Terugzetten (release + database): `/opt/lokale-ai/current/deploy/install.sh --terug`
-* Verwijderen, gegevens houden: `/opt/lokale-ai/current/deploy/install.sh --verwijder`
-* Alles verwijderen: `... --verwijder --purge`
+* Terugzetten (release + database): `/opt/lokale-ai/current/deploy/install.sh --rollback`
+* Verwijderen, gegevens houden: `/opt/lokale-ai/current/deploy/install.sh --uninstall`
+* Alles verwijderen: `... --uninstall --purge`
 
 ## Back-up (CF-back-upintegratie)
 

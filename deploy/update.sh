@@ -64,7 +64,7 @@ a=[x["browser_download_url"] for x in d.get("assets",[]) if x["name"].endswith("
 print(d.get("tag_name",""), a[0] if a else "")')
 [[ -n "$url" ]] || { log "No bundle asset in the latest release."; exit 1; }
 [[ "$url" == "https://github.com/$REPO/releases/download/"* ]] || { log "Bundle URL is not a release of $REPO."; exit 1; }
-# Never go back to an older version through the self-update (that is what --terug is for).
+# Never go back to an older version through the self-update (that is what --rollback is for).
 newest="$(printf '%s\n%s\n' "${FROM:-0}" "${TO#v}" | sort -V | tail -1)"
 if [[ -n "$FROM" && "$newest" == "$FROM" ]]; then
   log "Latest release ${TO} is not newer than ${FROM}: nothing to do."

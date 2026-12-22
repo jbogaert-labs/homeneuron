@@ -1,8 +1,50 @@
 # Changelog
 
+## 0.6.0
+
+**Please read before updating**
+- There is a direct HTTPS address, `https://<host>:8096` (web port + 1), with a certificate made by the installer. Logging in works there without the reverse proxy; the browser warns once about the certificate. The installer opens the port in ufw for the same sources as the web port. `LAI_TLS_PORT=0` switches it off.
+- SSO needs `LAI_PUBLIC_URL`. Without it SSO is off; the local login keeps working.
+- Database backups from before 0.5.0 move from the data directory to `/var/lib/lokale-ai-backups`.
+- The database is rewritten once at the first start. That takes a few seconds, and needs about the size of the database as free space.
+- Detailed measurements are kept for 48 hours; older charts use one average and one peak per hour.
+- Your list of protected services stays as it is. On a new install it is empty.
+
+### Added
+- First steps after a new install: your own password, two-factor authentication with a QR code, then the overview.
+- The installer ends with the address, the user name and how to read the first password.
+- Progress bar while a service is installed or updated, and a question before an installation starts.
+- Charts show the values at the moment you point at, tap or select with the arrow keys.
+- `/healthz` reports a full disk.
+- Documentation: Uninstall and Troubleshooting.
+- Container images can be pulled with and without the `v` (`0.6.0`, `v0.6.0`).
+
+### Changed
+- Plugins: Ollama comes first, and services of other apps are only shown when they are on the machine. Language and voice of the speech services follow the language of the interface.
+- Phones: one top bar with a menu, a card per table row, larger fields and buttons, charts at their real width.
+- Speed: charts no longer hold up the rest of the app, pages are compressed, and far fewer programs are started in the background. The database takes less space.
+- Docker: starts on machines without an NVIDIA card. The GPU part of the Compose file is a comment now.
+- The installer no longer asks for the name of the first administrator: it is `admin`, or the name after `--admin-user`.
+- Installer options are `--uninstall` and `--rollback`. The old names keep working.
+- The "Buy me a coffee" link is shown again. `LAI_BMC_URL=off` and `LAI_SPONSOR_URL=off` hide the links.
+- An account created by an administrator chooses its own password at the first login.
+
+### Fixed
+- The one-line installation no longer waits two minutes for an answer that could not arrive.
+- Setting up two-factor authentication no longer starts over after one wrong code.
+- A full disk and unreadable characters give a clear message instead of an internal error.
+- Changing a password works with characters such as é, ë and €.
+- Many logins at the same time no longer slow down the app.
+- In a container, a missing Ollama gives advice that works there.
+- The Updates page only says "Restarting" when the app really restarts.
+
+### Security
+- Hardening from separate AI-assisted security reviews of the login, SSO, the installer, the root helper and the release process.
+- GitHub Actions are pinned by commit, and the bundle, installer and image use fixed package versions with hashes.
+
 ## 0.5.0
 
-Fixes for the external security review of 21 December 2026 (15 findings, all addressed; no new features).
+Fixes from a separate AI-assisted security review (no new features).
 
 **Please read before updating**
 - Over HTTPS (`LAI_PUBLIC_URL=https://…`) the session cookie is now `Secure` with the `__Host-` prefix, also when an old settings file still said `LAI_SECURE_COOKIES=0`: log in via the https address, not `http://<ip>:8095`. Everyone is logged out once.
@@ -11,31 +53,31 @@ Fixes for the external security review of 21 December 2026 (15 findings, all add
 - The metering proxy listens on `127.0.0.1` by default; to open it to the network set `LAI_PROXY_HOST=0.0.0.0` and `LAI_PROXY_KEY`.
 
 **High**
-- LA-01: the installer and self-update (root) no longer read or write through the service user's data directory. Database backups go to `/var/lib/lokale-ai-backups` (root only), made and restored as the service user; pruning only touches names the installer made; the update runs in its own directory and never installs an older version.
+- The installer and self-update (root) no longer read or write through the service user's data directory. Database backups go to `/var/lib/lokale-ai-backups` (root only), made and restored as the service user; pruning only touches names the installer made; the update runs in its own directory and never installs an older version.
 
 **Medium**
-- LA-02: the metering proxy refuses percent-encoded paths (`api%252Fpull` was decoded again by Ollama), only passes the endpoints clients need unless `LAI_PROXY_ALLOW_MANAGE=1`, listens on 127.0.0.1 by default, has an optional key, and only accepts `X-Client-Name` values that are configured client names.
-- LA-03: linking SSO needs the password (and the MFA code) through a POST and a one-time ticket, never overwrites an existing link, and is removed by a password change and by "sign out everywhere". SSO login keeps MFA (see above).
-- LA-04: the root helper fails closed (allow-list + catalog units), refuses protected services itself (root-owned `/etc/lokale-ai/protected`, also adopted stacks), checks every catalog value against its declared type (port, number, version, address, URL, directory under allowed roots), and passes `--` before unit names.
+- The metering proxy refuses percent-encoded paths (`api%252Fpull` was decoded again by Ollama), only passes the endpoints clients need unless `LAI_PROXY_ALLOW_MANAGE=1`, listens on 127.0.0.1 by default, has an optional key, and only accepts `X-Client-Name` values that are configured client names.
+- Linking SSO needs the password (and the MFA code) through a POST and a one-time ticket, never overwrites an existing link, and is removed by a password change and by "sign out everywhere". SSO login keeps MFA (see above).
+- The root helper fails closed (allow-list + catalog units), refuses protected services itself (root-owned `/etc/lokale-ai/protected`, also adopted stacks), checks every catalog value against its declared type (port, number, version, address, URL, directory under allowed roots), and passes `--` before unit names.
 
 **Low**
-- LA-05: Secure + `__Host-` session cookie over HTTPS (see above).
+- Secure + `__Host-` session cookie over HTTPS (see above).
 - LA-06: `LAI_FORWARDED_ALLOW_IPS=*` is ignored, with a warning; a warning when a public URL is set without a trusted proxy address (all users would share the proxy's address for the login limits).
-- LA-07: the release workflow is read-only by default, write tokens only in the release job, and the bundle gets signed build provenance (`gh attestation verify`). The self-update only accepts bundles from the configured repository's releases.
-- LA-08: setting up the first MFA authenticator also needs the password.
-- LA-09: MFA seeds are sealed in the database with `LAI_SECRET_KEY` (made by the installer; older seeds are sealed at start), scrypt cost raised to N=2^17 (older hashes upgraded at the next login), the installer's first-admin password must be changed at the first login (also after an admin sets someone's password), and the setup token is no longer written to the journal.
+- The release workflow is read-only by default, write tokens only in the release job, and the bundle gets signed build provenance (`gh attestation verify`). The self-update only accepts bundles from the configured repository's releases.
+- Setting up the first MFA authenticator also needs the password.
+- MFA seeds are sealed in the database with `LAI_SECRET_KEY` (made by the installer; older seeds are sealed at start), scrypt cost raised to N=2^17 (older hashes upgraded at the next login), the installer's first-admin password must be changed at the first login (also after an admin sets someone's password), and the setup token is no longer written to the journal.
 
 **Info**
-- LA-10: service health checks are shared between users (one round per 10 s), a forced update check is admin-only and limited to once a minute, viewers no longer trigger catalog reconciling, GPU processes show only the program name.
-- LA-11: crash reports and the pre-filled GitHub issue also remove IP addresses, host names, mail addresses and user directories.
-- LA-12: the OIDC issuer in the metadata must match `LAI_OIDC_ISSUER`, endpoints must use https, pending logins are capped.
-- LA-13: catalog services get a listen address (Whisper ASR, which has no login, defaults to 127.0.0.1); `install.sh --allow-from` narrows the ufw rule.
-- LA-14: stricter systemd unit (seccomp `@system-service`, no capabilities, limited address families, hostname/kernel-log protection); in a container only the refused part is relaxed.
-- LA-15: patterns no longer accept a trailing newline, case-insensitive unique user names, setup token compared safely, the admin password reset uses a password dialog instead of `prompt()`.
+- Service health checks are shared between users (one round per 10 s), a forced update check is admin-only and limited to once a minute, viewers no longer trigger catalog reconciling, GPU processes show only the program name.
+- Crash reports and the pre-filled GitHub issue also remove IP addresses, host names, mail addresses and user directories.
+- The OIDC issuer in the metadata must match `LAI_OIDC_ISSUER`, endpoints must use https, pending logins are capped.
+- Catalog services get a listen address (Whisper ASR, which has no login, defaults to 127.0.0.1); `install.sh --allow-from` narrows the ufw rule.
+- Stricter systemd unit (seccomp `@system-service`, no capabilities, limited address families, hostname/kernel-log protection); in a container only the refused part is relaxed.
+- Patterns no longer accept a trailing newline, case-insensitive unique user names, setup token compared safely, the admin password reset uses a password dialog instead of `prompt()`.
 
 ## 0.4.2
 
-Web check of 20/12 and a deep security scan of the code (bugfixes and security, no new features):
+Bugfixes and security, no new features:
 
 - Updates: an empty `LAI_UPDATE_REPO` (written by older installers) and the old repository name now mean the official repository, so "About & updates" sees new releases again. `LAI_UPDATE_REPO=off` turns the check off.
 - About: the uptime reads "5 h 52 min" / "2 d 7 h" instead of "351.9 min".

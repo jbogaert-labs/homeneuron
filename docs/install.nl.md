@@ -26,7 +26,8 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
 Dat haalt de nieuwste release op, controleert de checksum en start de installer (opties zoals
-`--port 8095` of `--version 0.2.2` komen na `sudo bash -s --`).
+`--port 8095` of `--version 0.6.0` komen na `sudo bash -s --`). Op een kale Debian: eerst
+`apt install curl`; als root laat je `sudo` weg.
 
 ### Offline bundel
 
@@ -39,14 +40,14 @@ sudo ./deploy/install.sh            # voeg --port 8095 toe om de poort te wijzig
 ```
 
 Alle Python-wheels zitten in de bundel, dus de machine heeft geen internet nodig. Het eerste
-beheerderswachtwoord staat in `/root/lokale-ai-admin.txt`. Meld aan, stel MFA in onder Account en
-wijzig het wachtwoord. Een nieuwe installatie vraagt de naam van de beheerder (`--admin-user NAAM` zet hem zonder vragen; zonder terminal wordt het `admin`). Instellingen
+beheerderswachtwoord staat in `/root/lokale-ai-admin.txt`; de laatste regels van de installer tonen het adres en hoe
+je het leest. Na de eerste aanmelding kies je een eigen wachtwoord en scan je een QR-code voor
+tweestapsverificatie. Wis het bestand daarna. De eerste beheerder heet `admin`; met `--admin-user NAAM` kies je een andere naam. Instellingen
 staan in `/etc/lokale-ai.env` (zie [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
 
-Terug naar de vorige versie (met database): `sudo /opt/lokale-ai/current/deploy/install.sh --terug`.
-Verwijderen: `sudo /opt/lokale-ai/current/deploy/install.sh --verwijder` (gegevens blijven; `--purge` wist ze ook).
+Terug naar de vorige versie (met database): `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`.
 
-De installer spreekt Nederlands of Engels: hij volgt `LAI_LANG` of de systeemtaal (`nl_*` geeft Nederlands), en `--lang en|nl` (alias `--taal`) kiest er een, ook bij de installatie in één regel (`sudo bash -s -- --lang nl`).
+De installer spreekt Nederlands of Engels: hij volgt `LAI_LANG` of de systeemtaal (`nl_*` geeft Nederlands), en `--lang en|nl` kiest er een, ook bij de installatie in één regel (`sudo bash -s -- --lang nl`).
 Instellingen zonder het bestand te bewerken: `--set LAI_PUBLIC_URL=https://...` (meermaals te gebruiken).
 
 Beheerd door ClusterForge: zie [docs/clusterforge.nl.md](clusterforge.nl.md).
@@ -54,9 +55,37 @@ Beheerd door ClusterForge: zie [docs/clusterforge.nl.md](clusterforge.nl.md).
 ### Docker
 
 ```bash
-docker run -d --name lokale-ai --network host --gpus all -v lokale-ai:/data \
-  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v<versie>
+docker run -d --name lokale-ai --restart unless-stopped --network host -v lokale-ai:/data \
+  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.6.0
 ```
+
+Of gebruik [`docker-compose.yml`](https://github.com/jbogaert-labs/lokale-ai/blob/main/docker-compose.yml). Voor de
+GPU-weergave op een machine met een NVIDIA-kaart en de NVIDIA Container Toolkit: voeg `--gpus all` toe (in het
+Compose-bestand: haal het GPU-blok uit commentaar). Al de rest werkt zonder. De container kan geen andere diensten
+installeren: draai Ollama op de host of in een eigen container, en stel `LAI_OLLAMA_URL` in als die niet op
+`http://127.0.0.1:11434` staat.
+
+## Verwijderen
+
+```bash
+sudo /opt/lokale-ai/current/deploy/install.sh --uninstall          # gegevens en instellingen blijven
+sudo /opt/lokale-ai/current/deploy/install.sh --uninstall --purge  # wist ze ook
+```
+
+Diensten die je op de pagina Plugins installeerde, blijven draaien; verwijder ze daar eerst als je ze niet meer nodig
+hebt. Docker: `docker rm -f lokale-ai`, en `docker volume rm lokale-ai` om de gegevens te wissen.
+
+## Problemen oplossen
+
+| Probleem | Wat te doen |
+|---|---|
+| De pagina opent niet | `systemctl status lokale-ai` toont of de app draait, `journalctl -u lokale-ai -n 50` waarom niet |
+| "Poort 8095 is in gebruik" | Kijk met `ss -ltnp` wie hem gebruikt, of installeer met `--port 8195` |
+| Het werkt op de server, niet vanaf een andere computer | Een firewall. Staat ufw aan, dan opent de installer de poort voor privénetwerken; `--allow-from 192.168.1.0/24` bepaalt wie erbij mag. Open TCP 8095 (en 8096) zelf in een andere firewall |
+| Ollama is niet bereikbaar | `systemctl status ollama`. Draait die elders? Stel `LAI_OLLAMA_URL` in `/etc/lokale-ai.env` in en voer `systemctl restart lokale-ai` uit |
+| Geen GPU-gegevens | `nvidia-smi` moet op de server zelf werken; in een LXC moeten de NVIDIA-apparaten doorgegeven zijn |
+| "De schijf is vol" | Verwijder modellen die je niet gebruikt of maak elders plaats. `/healthz` meldt `"disk": "full"` tot er weer plaats is |
+| Aanmelden lukt niet, authenticator kwijt | Zie [MFA of wachtwoord kwijt](#mfa-of-wachtwoord-kwijt) |
 
 ## Meetproxy
 
@@ -80,7 +109,8 @@ Beheer > Updates toont de huidige en de nieuwste versie met de release-notes en 
 de database wordt eerst geback-upt en de vorige versie komt automatisch terug als de nieuwe niet start.
 De updatelog loopt live mee. Beheerd door ClusterForge (`--managed-by clusterforge`): de knop is
 vergrendeld; werk bij via ClusterForge (zie [ClusterForge-rol](clusterforge.nl.md)). In Docker:
-`docker compose pull && docker compose up -d`.
+`docker compose pull && docker compose up -d`. Gestart met `docker run`? Haal de nieuwe image op, `docker rm -f
+lokale-ai` (de gegevens blijven in het volume) en voer hetzelfde commando uit met de nieuwe versie.
 
 ## Crashlog
 
@@ -111,14 +141,30 @@ netwerk eerst het beheerdersaccount kan claimen.
 
 Alle variabelen staan in de tabel in de [Engelse versie](install.md#settings-etclokale-aienv); de
 belangrijkste nieuwe: `LAI_PROXY_HOST`, `LAI_PROXY_ALLOW_MANAGE`, `LAI_FORWARDED_ALLOW_IPS`,
-`LAI_ISSUE_REPO`, `LAI_SPONSOR_URL`/`LAI_BMC_URL`, `LAI_SESSION_HOURS`. `LAI_UPDATE_REPO=off` zet de
+`LAI_ISSUE_REPO`, `LAI_SPONSOR_URL`/`LAI_BMC_URL` (`off` = verborgen), `LAI_SESSION_HOURS`. `LAI_UPDATE_REPO=off` zet de
 updatecheck uit. Nieuw in 0.5.0: `LAI_SECRET_KEY` (verzegelt de MFA-sleutels in de database, de installer maakt hem),
 `LAI_OIDC_TRUST_MFA=1` (SSO-login slaat de eigen MFA over, alleen als je identiteitsprovider MFA afdwingt),
-`LAI_PROXY_KEY` en `LAI_FORWARDED_ALLOW_IPS` = het adres van je reverse proxy (`*` wordt genegeerd). De root-helper start, stopt en herstart alleen de units in
+`LAI_PROXY_KEY` en `LAI_FORWARDED_ALLOW_IPS` = het adres van je reverse proxy (`*` wordt genegeerd). Nieuw in 0.5.1: `LAI_TLS_PORT` (rechtstreeks
+https-adres, de installer kiest `LAI_PORT` + 1, `0` = uit), `LAI_TLS_CERT`/`LAI_TLS_KEY` (je eigen certificaat
+daarvoor) en `LAI_SECRET_KEY_OLD` (oude sleutel, één herstart lang, als je `LAI_SECRET_KEY` wijzigt). SSO werkt
+alleen als `LAI_PUBLIC_URL` gezet is.
+
+### Als de reverse proxy plat ligt
+
+Met een https-adres in `LAI_PUBLIC_URL` heeft de sessiecookie HTTPS nodig. Aanmelden op `http://<host>:8095`
+kan dan niet. Gebruik een van deze:
+
+- `https://<host>:8096`: het rechtstreekse https-adres. Het certificaat is door de installer gemaakt, dus de
+  browser waarschuwt eenmalig. De installer vernieuwt het bij een update als het binnen 90 dagen verloopt.
+- Een SSH-tunnel: `ssh -L 8095:127.0.0.1:8095 <host>`, en open dan `http://localhost:8095`.
+
+### Welke diensten de app mag bedienen
+
+De root-helper start, stopt en herstart alleen de units in
 `/etc/lokale-ai/units.allow` (één per regel, van root; de installer schrijft hem één keer met de diensten die
 de app al beheerde) en de units uit de meegeleverde catalogus zoals `ollama.service`. Systeemunits (netwerk,
 SSH, firewall, VPN, opslag, …) worden altijd geweigerd, net als elke unit met een woord uit
-`/etc/lokale-ai/protected` in de naam (standaard: pentest, orchestrator, aiverslag). Wil je een nieuwe dienst
+`/etc/lokale-ai/protected` in de naam (leeg bij een nieuwe installatie; één woord per regel). Wil je een nieuwe dienst
 vanuit de webapp beheren, zet zijn unit dan als root in `units.allow`.
 
 ## Plugins

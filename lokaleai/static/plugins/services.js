@@ -12,8 +12,8 @@ const tr = (v) => (v && typeof v === 'object' ? v[lang()] || v.en || '' : v || '
 // Display name in the UI language (catalog services); s.name stays the key for API calls and typed confirmations.
 const label = (s) => (s.label ? tr(s.label) : s.name);
 // Services on this box (read-only status) + discovery for admins.
-async function draw(el, c, compact) {
-  const d = await c.api('/status');
+async function draw(el, c, compact, opened = false) {
+  const d = await c.api(`/status${opened ? '?opened=true' : ''}`);
   if (!d.services.length) { el.innerHTML = `<p class="muted">${c.esc(c.t('none'))}</p>`; return d; }
   if (compact) { el.innerHTML = d.services.map((s) => `<div class="row"><span class="dot ${s.up ? 'ok' : 'bad'}"></span>${c.esc(label(s))}<span class="spacer"></span><span class="muted">${s.uptime == null ? '' : s.uptime + '%'}</span></div>`).join(''); return d; }
   const admin = c.isAdmin;
@@ -56,7 +56,7 @@ async function detect(box, c, onAdded) {
   box.innerHTML = `<p class="muted">…</p>`;
   const d = await c.api('/detect');
   if (!d.found.length) { box.innerHTML = `<p class="muted">${c.esc(c.t('nothing_found'))}</p>`; return; }
-  box.innerHTML = `<h2>${c.esc(c.t('found'))}</h2><table><tr><th></th><th>${c.esc(c.t('name'))}</th><th>${c.esc(c.t('source'))}</th><th>URL</th><th>${c.esc(c.t('unit'))}</th></tr>${d.found.map((f, i) => `<tr><td><input type="checkbox" data-i="${i}" ${f.unknown ? '' : 'checked'}></td><td><input data-n="${i}" value="${c.esc(f.name)}"><div class="muted">${c.esc(tr(f.purpose))}</div></td><td>${f.source.map((s) => `<span class="chip">${c.esc(s)}</span>`).join('')}${f.remote ? ` <span class="chip">${c.esc(c.t('remote'))}</span>` : ''}</td><td class="mono">${c.esc(f.url || '–')}</td><td class="mono">${c.esc(f.unit || '–')}</td></tr>`).join('')}</table><p><button class="primary">${c.esc(c.t('add_selected'))}</button></p>`;
+  box.innerHTML = `<h2>${c.esc(c.t('found'))}</h2><table><tr><th></th><th>${c.esc(c.t('name'))}</th><th>${c.esc(c.t('source'))}</th><th>URL</th><th>${c.esc(c.t('unit'))}</th></tr>${d.found.map((f, i) => `<tr><td><input type="checkbox" aria-label="${c.esc(f.name)}" data-i="${i}" ${f.unknown ? '' : 'checked'}></td><td><input aria-label="${c.esc(c.t('name'))}" data-n="${i}" value="${c.esc(f.name)}"><div class="muted">${c.esc(tr(f.purpose))}</div></td><td>${f.source.map((s) => `<span class="chip">${c.esc(s)}</span>`).join('')}${f.remote ? ` <span class="chip">${c.esc(c.t('remote'))}</span>` : ''}</td><td class="mono">${c.esc(f.url || '–')}</td><td class="mono">${c.esc(f.unit || '–')}</td></tr>`).join('')}</table><p><button class="primary">${c.esc(c.t('add_selected'))}</button></p>`;
   box.querySelector('button.primary').onclick = async () => {
     const services = [];
     box.querySelectorAll('[data-i]').forEach((cb) => {
@@ -75,7 +75,7 @@ export default {
   async render(root, c) {
     root.innerHTML = `<div class="card" id="s"></div>${c.isAdmin ? `<div class="card"><div class="row"><button id="det">${c.esc(c.t('detect'))}</button><span class="muted">${c.esc(c.t('detect_hint'))}</span></div><div id="found"></div></div>` : ''}`;
     const el = root.querySelector('#s');
-    const d = await draw(el, c, false);
+    const d = await draw(el, c, false, c.isAdmin);
     c.every(30000, () => { if (!el.querySelector('form')) draw(el, c, false).catch(() => {}); });
     if (!c.isAdmin) return;
     const box = root.querySelector('#found');

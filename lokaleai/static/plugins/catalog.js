@@ -1,18 +1,24 @@
 // Catalog: install / remove extra AI services.
+const progress = (p, c) => `<p>${c.esc(c.t('busy'))}${p?.pct == null ? '' : ` ${p.pct}%`}</p><div class="bar ${p?.pct == null ? 'wait' : ''}"><div data-pct="${p?.pct ?? 100}"></div></div><p class="muted small mono">${c.esc(p?.line || c.t('starting'))}</p>`;
+const paint = (el) => el.querySelectorAll('[data-pct]').forEach((b) => (b.style.width = `${b.dataset.pct}%`));
+
 async function draw(root, c) {
   const d = await c.api('/list');
   const L = (o) => (o && (o[c.lang] || o.en)) || '';
   // Secrets are never sent back by the server: show whether one is set, and leave the field empty to keep it.
   const field = (v, val, installed) => v.secret
-    ? `<label>${c.esc(L(v.label))}</label><input type="password" autocomplete="new-password" name="${c.esc(v.key)}" placeholder="${c.esc(installed && val ? c.t('secret_set') : c.t('secret_empty'))}">`
-    : `<label>${c.esc(L(v.label))}</label><input name="${c.esc(v.key)}" value="${c.esc(val ?? '')}" ${v.default === '' ? `placeholder="${c.esc(c.t('keep_current'))}"` : ''}>`;
+    ? c.field(L(v.label), `<input type="password" autocomplete="new-password" name="${c.esc(v.key)}" placeholder="${c.esc(installed && val ? c.t('secret_set') : c.t('secret_empty'))}">`)
+    : c.field(L(v.label), `<input name="${c.esc(v.key)}" value="${c.esc(val ?? '')}" ${v.default === '' ? `placeholder="${c.esc(c.t('keep_current'))}"` : ''}>`);
+  // Some defaults follow the language of the interface (a Dutch voice for Dutch).
+  const dflt = (v) => v[`default_${c.lang}`] ?? v.default;
+  const why = d.helper ? '' : ` <span class="muted small">${c.esc(c.t('cannot_here'))}</span>`;
   const updateForm = (m, i) => m.kind === 'native'
-    ? `<details><summary>${c.esc(c.t('update'))}</summary><form data-up="${i}">${(m.env || []).map((v) => field(v, v.default, false)).join('')}<p><button class="primary" ${d.helper ? '' : 'disabled'}>${c.esc(c.t('update'))}</button></p></form></details>`
-    : `<form data-up="${i}"><p><button ${d.helper ? '' : 'disabled'} title="${c.esc(c.t('update_compose'))}">${c.esc(c.t('update'))}</button> <span class="muted">${c.esc(c.t('update_compose'))}</span></p></form>`;
+    ? `<details><summary>${c.esc(c.t('update'))}</summary><form data-up="${i}">${(m.env || []).map((v) => field(v, dflt(v), false)).join('')}<p><button class="primary" ${d.helper ? '' : 'disabled'}>${c.esc(c.t('update'))}</button>${why}</p></form></details>`
+    : `<form data-up="${i}"><p><button ${d.helper ? '' : 'disabled'} title="${c.esc(c.t('update_compose'))}">${c.esc(c.t('update'))}</button> <span class="muted">${c.esc(c.t('update_compose'))}</span>${why}</p></form>`;
   const pl = (await c.rawApi('/api/plugins')).plugins;
   let html = `<h2>${c.esc(c.t('builtin'))}</h2><div class="grid">${pl.map((p) => `<div class="card"><div class="row"><strong>${c.esc(L(p.name))}</strong> <span class="chip">${c.esc(p.version)}</span><span class="spacer"></span>${c.isAdmin && p.id !== 'catalog' ? `<label class="row"><input type="checkbox" data-pl="${c.esc(p.id)}" ${p.enabled ? 'checked' : ''}> ${c.esc(c.t('on'))}</label>` : ''}</div><p class="muted">${c.esc(L(p.description))}</p></div>`).join('')}</div>`;
   if (c.isAdmin) html += `<p class="muted"><a href="#/admin">${c.esc(c.t('settings_in_admin'))}</a></p>`;
-  html += d.helper ? '' : `<div class="card"><span class="dot warn"></span>${c.esc(c.t('helper_missing'))}</div>`;
+  html += d.helper ? '' : `<div class="card"><span class="dot warn"></span>${c.esc(c.t(c.container ? 'helper_docker' : 'helper_missing'))}</div>`;
   const onMachine = (m) => m.installed || (m.present && m.present.running);
   const card = (m, i) => {
     const job = m.job;
@@ -21,7 +27,7 @@ async function draw(root, c) {
     if (m.size_gb) chips.push(`${c.t('size')} ~${m.size_gb} GB`);
     let h = `<div class="card"><h2>${c.esc(L(m.name))}</h2><p class="muted">${c.esc(L(m.description))}</p>
       <p>${chips.map((x) => `<span class="chip">${c.esc(x)}</span>`).join(' ')} <span class="chip mono">${c.esc(m.image)}</span></p>`;
-    if (busy) return h + `<p>${c.esc(c.t('busy'))}</p></div>`;
+    if (busy) return h + `<div data-job="${c.esc(m.id)}">${progress(job.progress, c)}</div></div>`;
     if (job && job.status === 'error') h += `<p class="err">${c.esc(c.errText({ detail: job.error || 'failed' }))}</p>`;
     if (m.kind === 'adopt' || (m.kind !== 'adopt' && !m.installed && m.present && m.present.running)) {
       if (m.present && m.present.running) {
@@ -43,7 +49,7 @@ async function draw(root, c) {
       }
       return h + '</div>';
     }
-    if (c.isAdmin) h += `<form data-f="${i}">${(m.env || []).map((v) => field(v, v.default, false)).join('')}<p><button class="primary" ${d.helper ? '' : 'disabled'}>${c.esc(c.t('install'))}</button></p></form>`;
+    if (c.isAdmin) h += `<form data-f="${i}">${(m.env || []).map((v) => field(v, dflt(v), false)).join('')}<p><button class="primary" ${d.helper ? '' : 'disabled'}>${c.esc(c.t('install'))}</button>${why}</p></form>`;
     return h + '</div>';
   };
   const here = d.items.map((m, i) => [m, i]).filter(([m]) => onMachine(m));
@@ -51,6 +57,7 @@ async function draw(root, c) {
   if (here.length) html += `<h2>${c.esc(c.t('on_machine'))}</h2><div class="grid">${here.map(([m, i]) => card(m, i)).join('')}</div>`;
   html += `<h2>${c.esc(c.t('available'))}</h2><div class="grid">${rest.map(([m, i]) => card(m, i)).join('')}</div>`;
   root.innerHTML = html;
+  paint(root);
   root.querySelectorAll('[data-pl]').forEach((cb) => (cb.onchange = async () => {
     try { await c.rawApi(`/api/plugins/${cb.dataset.pl}/enabled`, { body: { enabled: cb.checked } }); location.reload(); } catch (err) { c.toast(c.errText(err)); }
   }));
@@ -58,6 +65,8 @@ async function draw(root, c) {
     e.preventDefault();
     const m = d.items[+f.dataset.f];
     const env = {}; (m.env || []).forEach((v) => (env[v.key] = f.elements[v.key].value.trim()));
+    const size = m.size_gb ? c.t('install_size', { n: m.size_gb }) : '';
+    if (!(await c.confirmBox(c.t('install_confirm', { name: L(m.name), size }), c.t('install')))) return;
     f.querySelector('button').disabled = true;
     try { await c.api('/install', { body: { id: m.id, env } }); draw(root, c); } catch (err) { c.toast(c.errText(err)); }
   }));
@@ -90,8 +99,14 @@ export default {
   async render(root, c) {
     let busy = await draw(root, c);
     // Only poll while a job runs, and never redraw over a form the admin is filling in.
-    c.every(4000, async () => {
+    c.every(3000, async () => {
       if (!busy) return;
+      const jobs = await c.api('/progress').catch(() => null);
+      if (!jobs) return;
+      root.querySelectorAll('[data-job]').forEach((el) => { const j = jobs[el.dataset.job]; if (j?.status === 'running') { el.innerHTML = progress(j.progress, c); paint(el); } });
+      const drawn = [...root.querySelectorAll('[data-job]')].map((el) => el.dataset.job);
+      const running = Object.keys(jobs).filter((id) => jobs[id].status === 'running');
+      if (drawn.length === running.length && running.every((id) => drawn.includes(id))) return;
       const active = document.activeElement;
       if (active && root.contains(active) && ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName)) return;
       busy = await draw(root, c);

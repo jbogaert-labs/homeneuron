@@ -10,6 +10,7 @@ unix socket (group lokaleai, mode 0660). The helper only knows a fixed set of op
 * script   run install/update/uninstall.sh of a native catalog entry (e.g. Ollama)
 * configure change the variables of an installed stack (secrets stay unless replaced) and recreate it
 * uninstall stop and remove such a stack (volumes are kept unless purge is set)
+* progress  how far the running installs are (last line of output and percentage)
 
 Every request is logged to stdout (journal).
 """
@@ -24,6 +25,7 @@ import socket
 import socketserver
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 # All patterns are used with fullmatch (a "$" would also accept a trailing newline).
@@ -47,9 +49,9 @@ DENY_RE = re.compile(
 # shipped catalog are allowed: the helper fails closed.
 UNIT_ALLOW_FILE = os.environ.get("LAI_HELPER_UNIT_ALLOW", "/etc/lokale-ai/units.allow")
 # Services that are never started, stopped or restarted from the app (root-owned file, one name part per line,
-# matched case-insensitively against the unit name). Always includes the built-in list below.
+# matched case-insensitively against the unit name). The installer writes it; without the file this list applies.
 PROTECTED_FILE = os.environ.get("LAI_HELPER_PROTECTED", "/etc/lokale-ai/protected")
-PROTECTED_BUILTIN = ("pentest", "orchestrator", "aiverslag", "ai-verslag")
+PROTECTED_FALLBACK = ("pentest", "orchestrator", "aiverslag", "ai-verslag")
 UNIT_ACTIONS = {"start", "stop", "restart", "status"}
 COMPOSE_ACTIONS = {"up", "stop", "restart", "down", "ps", "pull"}
 
@@ -114,7 +116,7 @@ def unit_allowed(cfg: Config, unit: str) -> bool:
 
 
 def unit_protected(cfg: Config, unit: str) -> bool:
-    words = {w.lower() for w in _lines(cfg.protected_file)} | set(PROTECTED_BUILTIN)
+    words = {w.lower() for w in _lines(cfg.protected_file)} if cfg.protected_file.is_file() else PROTECTED_FALLBACK
     return any(w and w in unit.lower() for w in words)
 
 
@@ -128,13 +130,67 @@ def _run(cmd: list[str], timeout: int = 120, cwd: Path | None = None) -> dict:
         return {"ok": False, "code": -1, "out": str(exc)}
 
 
+# What the running installs print last, per catalog id: {"pct": 0-100 or None, "line": text}.
+JOBS: dict[str, dict] = {}
+_PCT_RE = re.compile(r"(\d{1,3})(?:\.\d+)?%")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def _note_progress(sid: str, line: str) -> None:
+    line = _ANSI_RE.sub("", line).strip()
+    pct = _PCT_RE.findall(line)
+    job = JOBS.setdefault(sid, {"pct": None, "line": ""})
+    if pct:
+        job["pct"] = min(int(pct[-1]), 100)
+    if words := re.sub(r"[#=\s]*\d{1,3}(?:\.\d+)?%", "", line).strip(" #=-"):  # a new step, not just the bar moving
+        job["line"] = words.removeprefix(">>> ")[:200]
+        if not pct:
+            job["pct"] = None
+
+
+def _run_live(sid: str, cmd: list[str], timeout: int, cwd: Path | None = None, env: dict | None = None) -> dict:
+    """Like _run, but keeps track of the output while it comes in (a progress bar ends its lines with a carriage return)."""
+    JOBS[sid] = {"pct": None, "line": ""}
+    out = bytearray()
+    try:
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd, env=env)
+    except OSError as exc:
+        JOBS.pop(sid, None)
+        return {"ok": False, "code": -1, "out": str(exc)}
+    expired = threading.Event()
+
+    def stop() -> None:
+        expired.set()
+        p.kill()
+
+    timer = threading.Timer(timeout, stop)
+    timer.start()
+    try:
+        rest = b""
+        while chunk := p.stdout.read1(4096):
+            *lines, rest = re.split(rb"[\r\n]+", rest + chunk)
+            for ln in lines:
+                _note_progress(sid, ln.decode(errors="replace"))
+            out += chunk
+            del out[:-65536]
+        code = p.wait()
+    finally:
+        timer.cancel()
+        p.stdout.close()
+        JOBS.pop(sid, None)
+    if expired.is_set():
+        return {"ok": False, "code": -1, "out": "timeout"}
+    # Only the last state of a progress bar: \r went back to the start of the line.
+    text = "\n".join(ln.rstrip("\r").rsplit("\r", 1)[-1] for ln in out.decode(errors="replace").split("\n"))
+    return {"ok": code == 0, "code": code, "out": text[-4000:]}
+
+
 def _compose(cfg: Config, sid: str, *args: str, timeout: int = 600) -> dict:
     d = cfg.services / sid
-    return _run(
-        [cfg.docker, "compose", "-p", f"lai-{sid}", "-f", str(d / "compose.yml"), "--env-file", str(d / ".env"), *args],
-        timeout=timeout,
-        cwd=d,
-    )
+    cmd = [cfg.docker, "compose", "-p", f"lai-{sid}", "-f", str(d / "compose.yml"), "--env-file", str(d / ".env"), *args]
+    if args[0] in ("up", "pull"):  # these can download
+        return _run_live(sid, cmd, timeout, cwd=d)
+    return _run(cmd, timeout=timeout, cwd=d)
 
 
 COMPOSE_FILES = ("compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml")
@@ -147,23 +203,28 @@ def _manifest(cfg: Config, sid: str) -> dict:
         return {}
 
 
+def _num(val: str) -> bool:
+    """Plain ASCII digits only (str.isdigit also accepts other scripts and superscripts)."""
+    return bool(re.fullmatch(r"[0-9]{1,9}", val))
+
+
 def value_ok(var: dict, val: str, port_var: str | None = None) -> bool:
     """Check a value against the type its manifest declares (the web app checks too, but this is the boundary)."""
     if var.get("secret"):
         return bool(SECRET_RE.fullmatch(val))
     kind = "port" if port_var and var.get("key") == port_var else var.get("type", "name")
     if kind == "port":
-        return val.isdigit() and 1 <= int(val) <= 65535
+        return _num(val) and 1 <= int(val) <= 65535
     if kind == "int":
         lo, hi = int(var.get("min", 0)), int(var.get("max", 1_000_000))
-        return val.isdigit() and lo <= int(val) <= hi
+        return _num(val) and lo <= int(val) <= hi
     if kind == "version":
         return bool(VERSION_RE.fullmatch(val))
     if kind == "hostport":
-        return bool(HOSTPORT_RE.fullmatch(val)) and all(p.isdigit() and int(p) <= 65535 for p in val.split(":")[1:])
+        return bool(HOSTPORT_RE.fullmatch(val)) and all(_num(p) and int(p) <= 65535 for p in val.split(":")[1:])
     if kind == "ip":
         parts = val.split(".")
-        return len(parts) == 4 and all(x.isdigit() and int(x) <= 255 and str(int(x)) == x for x in parts)
+        return len(parts) == 4 and all(_num(x) and int(x) <= 255 and str(int(x)) == x for x in parts)
     if kind == "url":
         return bool(URL_RE.fullmatch(val)) and ".." not in val
     if kind == "dir":
@@ -227,6 +288,8 @@ def handle(cfg: Config, req: dict) -> dict:
         if unit_protected(cfg, unit):
             return {"ok": False, "error": "protected"}
         return _run([cfg.systemctl, action, "--", unit], timeout=120)
+    if op == "progress":
+        return {"ok": True, "jobs": {sid: dict(job) for sid, job in list(JOBS.items())}}
     if op == "installed":
         # Stacks Lokale AI installed (folders with a compose.yml), so the app can find back a lost install.
         names = sorted(d.name for d in cfg.services.iterdir() if ID_RE.fullmatch(d.name) and (d / "compose.yml").exists())
@@ -270,13 +333,7 @@ def handle(cfg: Config, req: dict) -> dict:
         if err:
             return {"ok": False, "error": err}
         run_env = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", **env}
-        try:
-            p = subprocess.run(
-                ["/bin/sh", str(script)], capture_output=True, text=True, timeout=1800, cwd=script.parent, env=run_env
-            )
-            return {"ok": p.returncode == 0, "code": p.returncode, "out": (p.stdout + p.stderr)[-4000:]}
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            return {"ok": False, "code": -1, "out": str(exc)}
+        return _run_live(sid, ["/bin/sh", str(script)], 1800, cwd=script.parent, env=run_env)
     if op == "install":
         src = cfg.catalog / sid
         if not (src / "manifest.json").exists() or not (src / "compose.yml").exists():
@@ -356,7 +413,8 @@ def make_server(cfg: Config) -> socketserver.UnixStreamServer:
             except Exception as exc:  # noqa: BLE001
                 res = {"ok": False, "error": type(exc).__name__}
             safe = {k: req.get(k) for k in ("op", "action", "unit", "id")} if isinstance(req, dict) else {}
-            print(json.dumps({"req": safe, "ok": res.get("ok"), "error": res.get("error")}), flush=True)
+            if safe.get("op") != "progress":  # asked every few seconds during an install
+                print(json.dumps({"req": safe, "ok": res.get("ok"), "error": res.get("error")}), flush=True)
             self.wfile.write(json.dumps(res).encode() + b"\n")
 
     path = Path(cfg.socket)

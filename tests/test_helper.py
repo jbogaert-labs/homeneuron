@@ -141,7 +141,8 @@ def test_service_actions_and_catalog(admin, helper_env):
                 {"name": "ComfyUI", "url": "http://127.0.0.1:9/", "unit": "comfyui.service"},
                 {"name": "Pentest orchestrator", "url": "http://127.0.0.1:9/"},
                 {"name": "Alleen URL", "url": "http://127.0.0.1:9/"},
-            ]
+            ],
+            "protected": ["pentest"],
         },
     )
     s = {x["name"]: x for x in admin.get("/api/p/services/status").json()["services"]}

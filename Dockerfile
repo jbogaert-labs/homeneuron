@@ -6,7 +6,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 LAI_DATA_DIR=/data LAI_PORT=809
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY lokaleai ./lokaleai
-RUN pip install --no-cache-dir . && useradd --system --home-dir /data lokaleai && mkdir -p /data && chown lokaleai /data
+COPY deploy/requirements-bundle.txt ./
+RUN pip install --no-cache-dir --require-hashes -r requirements-bundle.txt && pip install --no-cache-dir --no-deps . && useradd --system --home-dir /data lokaleai && mkdir -p /data && chown lokaleai /data
 USER lokaleai
 VOLUME ["/data"]
 EXPOSE 8095 11435

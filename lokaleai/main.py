@@ -6,9 +6,13 @@ import argparse
 import asyncio
 import contextlib
 import getpass
+import ipaddress
 import json
 import logging
 import os
+import socket
+import sqlite3
+import ssl
 import sys
 import time
 from pathlib import Path
@@ -16,22 +20,53 @@ from pathlib import Path
 import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, crash, updates
-from .auth import bootstrap_admin, ensure_setup_token, seal_plain_seeds, users_router
+from .auth import bootstrap_admin, ensure_setup_token, seal_seeds, users_router
 from .auth import router as auth_router
 from .config import OFFICIAL_REPO, Settings
 from .context import Context, User, ctx, current_user, require_admin, setting_lock
-from .db import DB
+from .db import DB, is_disk_full
 from .plugins import PLUGIN_ID, PluginRegistry, install_zip
 from .plugins.usage import build_proxy
+from .security import Busy
 
 log = logging.getLogger("lokaleai")
 STATIC = Path(__file__).parent / "static"
 MAX_PLUGIN_ZIP = 25 * 1024 * 1024
+
+
+# Written by the installer when this machine refuses part of the systemd sandbox (shown under Admin > About).
+SANDBOX_DROPIN = Path("/etc/systemd/system/lokale-ai.service.d/10-container.conf")
+
+
+class SideServer(uvicorn.Server):
+    """An extra listener inside the app: the main server handles the signals and stops this one."""
+
+    @contextlib.contextmanager
+    def capture_signals(self):
+        yield
+
+
+def _tls_server(app: FastAPI, s: Settings) -> tuple[SideServer, socket.socket] | None:
+    """The direct HTTPS listener. A problem with it (certificate, port in use) never stops the app itself."""
+    # The peer address is used as it is: this listener is for direct visits, not for a reverse proxy.
+    cfg = uvicorn.Config(
+        app, port=s.tls_port, ssl_certfile=s.tls_cert, ssl_keyfile=s.tls_key,
+        lifespan="off", proxy_headers=False, log_config=None,
+    )  # fmt: skip
+    try:
+        cfg.load()
+        host = s.host.strip("[]") or "0.0.0.0"
+        sock = socket.create_server((host, s.tls_port), family=socket.AF_INET6 if ":" in host else socket.AF_INET)
+    except (OSError, ssl.SSLError) as exc:
+        log.warning("direct HTTPS on port %s is off: %s", s.tls_port, exc)
+        return None
+    return SideServer(cfg), sock
 
 
 class EnableIn(BaseModel):
@@ -44,24 +79,30 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
         c: Context = app.state.ctx
-        proxy_server = None
+        proxy_server = tls = None
         if start_background:
             c.plugins.start()
             c.state["prune"] = asyncio.create_task(_prune_loop(c))
             if settings.proxy_enabled:
                 proxy_app = build_proxy(c, c.plugins.plugins["usage"])
                 cfg = uvicorn.Config(proxy_app, host=settings.proxy_host, port=settings.proxy_port, log_level="warning")
-                proxy_server = uvicorn.Server(cfg)
+                proxy_server = SideServer(cfg)
                 c.state["proxy"] = asyncio.create_task(proxy_server.serve())
+            if settings.tls_port and (made := _tls_server(app, settings)):
+                tls, sock = made
+                c.state["tls"] = asyncio.create_task(tls.serve(sockets=[sock]))
+                c.state["tls_port"] = settings.tls_port
         yield
-        if proxy_server:
-            proxy_server.should_exit = True
+        for server in (proxy_server, tls):
+            if server:
+                server.should_exit = True
         await c.plugins.stop()
         if "prune" in c.state:
             c.state["prune"].cancel()
-        if "proxy" in c.state:
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(c.state["proxy"], 5)
+        for task in ("proxy", "tls"):
+            if task in c.state:
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(c.state[task], 5)
         await c.http.aclose()
 
     app = FastAPI(title="Lokale AI", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -69,9 +110,28 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
     c.plugins = PluginRegistry(c)
     app.state.ctx = c
     bootstrap_admin(c)
-    seal_plain_seeds(c)
+    seal_seeds(c)
     ensure_setup_token(c)
     crash.install(app, c)
+
+    @app.exception_handler(Busy)
+    async def busy(request: Request, exc: Busy):
+        return JSONResponse({"detail": "busy"}, status_code=503, headers={"Retry-After": "3"})
+
+    @app.exception_handler(sqlite3.Error)
+    @app.exception_handler(OSError)
+    async def storage_error(request: Request, exc: Exception):
+        if is_disk_full(exc) or c.db.disk_full:
+            log.warning("disk full: %s %s refused", request.method, request.url.path)
+            return JSONResponse({"detail": "disk_full"}, status_code=507)
+        raise exc
+
+    @app.exception_handler(UnicodeEncodeError)
+    async def bad_text(request: Request, exc: UnicodeEncodeError):
+        # Half of a surrogate pair ("\ud800") is valid JSON but not text that can be stored or hashed.
+        if exc.reason == "surrogates not allowed":
+            return JSONResponse({"detail": "invalid_input"}, status_code=422)
+        raise exc
 
     CSP = (
         "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; "
@@ -109,6 +169,9 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
             resp.headers.setdefault("Cache-Control", "no-cache")
         return resp
 
+    # Text files and JSON travel at about a third of their size (first visit 128 -> 37 kB).
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
+
     app.include_router(auth_router)
     app.include_router(users_router)
     app.include_router(updates.router)
@@ -127,7 +190,11 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
             if user.is_admin:
                 m["config"] = p.config(c)
             out.append(m)
-        return {"plugins": out, "external_allowed": c.settings.allow_external_plugins}
+        return {
+            "plugins": out,
+            "external_allowed": c.settings.allow_external_plugins,
+            "container": c.settings.managed_by == "docker",
+        }
 
     @app.post("/api/plugins/{pid}/enabled")
     def set_enabled(pid: str, body: EnableIn, user: User = Depends(require_admin), c: Context = Depends(ctx)):
@@ -201,6 +268,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
         return {
             "version": __version__,
             "uptime_s": round(time.time() - c.started),
+            "sandbox_relaxed": SANDBOX_DROPIN.exists(),
             "managed_by": info["managed_by"],
             "update_repo": info["update_repo"],
             "latest": info["latest"],
@@ -233,13 +301,16 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
         )
         return Response(body, media_type="text/plain; charset=utf-8")
 
+    # async and without dependencies: it must answer while every worker thread is busy.
     @app.get("/healthz")
-    def healthz(c: Context = Depends(ctx)):
+    async def healthz():
         try:
             c.db.one("SELECT 1")
         except Exception:  # noqa: BLE001
             return JSONResponse({"ok": False, "version": __version__, "db": False}, status_code=503)
-        return {"ok": True, "version": __version__, "db": True}
+        if c.db.disk_full:
+            return JSONResponse({"ok": False, "version": __version__, "db": True, "disk": "full"}, status_code=503)
+        return {"ok": True, "version": __version__, "db": True, "disk": "ok"}
 
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
     return app
@@ -248,7 +319,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
 async def _prune_loop(c: Context) -> None:
     while True:
         try:
-            c.db.prune(c.settings.retention_days)
+            await asyncio.to_thread(c.db.prune, c.settings.retention_days)
         except Exception:  # noqa: BLE001
             log.warning("prune failed", exc_info=True)
         await asyncio.sleep(3600)
@@ -299,7 +370,8 @@ def admin_cli(argv: list[str]) -> int:
             if not row:
                 print("Unknown user.", file=sys.stderr)
                 return 1
-            db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(pw), row["id"]))
+            # Like a reset by an admin: an SSO link made by someone else must not survive it.
+            db.execute("UPDATE users SET pw_hash=?, must_change_pw=0, oidc_sub=NULL WHERE id=?", (hash_password(pw), row["id"]))
             db.execute("DELETE FROM sessions WHERE user_id=?", (row["id"],))
     else:  # reset-mfa
         if not row:
@@ -312,16 +384,54 @@ def admin_cli(argv: list[str]) -> int:
     return 0
 
 
+def trusted_proxies(value: str) -> list[str]:
+    """LAI_FORWARDED_ALLOW_IPS as a list. "*" and very wide networks are left out: they let any client choose its
+    own address with X-Forwarded-For, and the login limits and the audit log would believe it."""
+    out = []
+    for item in (x.strip() for x in value.split(",")):
+        if not item:
+            continue
+        try:
+            net = ipaddress.ip_network(item, strict=False)
+            wide = net.prefixlen < (8 if net.version == 4 else 16)
+        except ValueError:
+            net, wide = None, True
+        if wide:
+            log.warning("LAI_FORWARDED_ALLOW_IPS: %s is ignored, list the reverse proxy's own address(es)", item)
+        else:
+            out.append(item)
+    return out or ["127.0.0.1"]
+
+
+class NoQuery(logging.Filter):
+    """Access log without query strings (they can hold SSO codes)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            a = record.args
+            record.args = (a[0], a[1], str(a[2]).split("?", 1)[0], a[3], a[4])
+        return True
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "admin":
         sys.exit(admin_cli(sys.argv[2:]))
+    ap = argparse.ArgumentParser(
+        prog="lokale-ai",
+        description="Lokale AI web server. Settings come from LAI_* environment variables (see docs/install.md).",
+        epilog="Account recovery: lokale-ai admin --help",
+    )
+    ap.add_argument("--version", action="version", version=f"Lokale AI {__version__}")
+    ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
     s = Settings()
-    allow = [x.strip() for x in s.forwarded_allow_ips.split(",") if x.strip() and x.strip() != "*"] or ["127.0.0.1"]
-    if "*" in s.forwarded_allow_ips:
-        # "*" lets any client choose its own address (X-Forwarded-For): login limits and audit would trust it.
-        log.warning("LAI_FORWARDED_ALLOW_IPS=* is ignored: list the reverse proxy's address(es) instead")
+    logging.getLogger("uvicorn.access").addFilter(NoQuery())
+    allow = trusted_proxies(s.forwarded_allow_ips)
+    if s.oidc_issuer and s.oidc_client_id and not s.public_url:
+        log.warning("SSO is off: set LAI_PUBLIC_URL to the address users open, it is needed for the SSO callback")
+    if s.proxy_enabled and not s.proxy_key and s.proxy_host not in ("127.0.0.1", "::1", "localhost"):
+        log.warning("the metering proxy is open to the network without a key: set LAI_PROXY_KEY")
     if s.public_url and allow == ["127.0.0.1"]:
         log.warning(
             "LAI_PUBLIC_URL is set but LAI_FORWARDED_ALLOW_IPS is not: behind a reverse proxy on another host every "

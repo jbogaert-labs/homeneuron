@@ -15,19 +15,31 @@ _R, _P = 8, 1
 # Each scrypt hash needs 128*N*r bytes (128 MiB at N=2^17, the OWASP floor). Limit how many run at once,
 # so a burst of login attempts cannot push the service over its memory limit.
 _HASH_SLOTS = threading.BoundedSemaphore(2)
+# Running + waiting hashes. Every waiting hash holds a server thread, so more than this is refused at once:
+# otherwise a burst of logins uses up all threads and the whole app stops answering.
+_HASH_QUEUE = threading.BoundedSemaphore(8)
+
+
+class Busy(Exception):
+    """Too many password hashes at the same time: try again in a moment (HTTP 503)."""
 
 
 def _n() -> int:
     """scrypt cost. LAI_SCRYPT_LOG2N exists for the test suite; it can only lower the cost down to 2^14."""
     try:
-        return 2 ** max(14, min(20, int(os.environ.get("LAI_SCRYPT_LOG2N", "17"))))
+        return 2 ** max(14, min(17, int(os.environ.get("LAI_SCRYPT_LOG2N", "17"))))
     except ValueError:
         return 2**17
 
 
 def _scrypt(password: str, salt: bytes, n: int, r: int, p: int) -> bytes:
-    with _HASH_SLOTS:
-        return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=32, maxmem=256 * 1024 * 1024)
+    if not _HASH_QUEUE.acquire(blocking=False):
+        raise Busy
+    try:
+        with _HASH_SLOTS:
+            return hashlib.scrypt(password.encode(), salt=salt, n=n, r=r, p=p, dklen=32, maxmem=256 * 1024 * 1024)
+    finally:
+        _HASH_QUEUE.release()
 
 
 def hash_password(password: str) -> str:
@@ -97,6 +109,11 @@ def unseal(value: str | None, key: str) -> str | None:
     if not hmac.compare_digest(tag, hmac.new(mk, b"enc1" + nonce + ct, hashlib.sha256).digest()):
         raise ValueError("sealed value does not match LAI_SECRET_KEY")
     return bytes(a ^ b for a, b in zip(ct, _stream(ek, nonce, len(ct)), strict=True)).decode()
+
+
+def same_text(a: str, b: str) -> bool:
+    """Constant-time comparison that also accepts text outside ASCII (compare_digest on str does not)."""
+    return hmac.compare_digest(a.encode("utf-8", "surrogatepass"), b.encode("utf-8", "surrogatepass"))
 
 
 def token_hash(token: str) -> str:

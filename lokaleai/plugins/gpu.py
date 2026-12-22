@@ -17,6 +17,9 @@ GPU_FIELDS = "index,uuid,name,memory.used,memory.total,utilization.gpu,temperatu
 PROC_FIELDS = "gpu_uuid,pid,process_name,used_memory"
 
 
+MAX_AGE = 16  # seconds a measurement may be reused: just over the collector's interval
+
+
 async def run(cmd: str, *args: str, timeout: float = 10) -> str:
     proc = await asyncio.create_subprocess_exec(
         *shlex.split(cmd), *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
@@ -170,12 +173,33 @@ class GpuPlugin(Plugin):
         },
     }
 
-    async def snapshot(self, c: Context) -> dict:
-        cfg = self.config(c)
+    async def gpus(self, c: Context, max_age: float = 0) -> list[dict] | None:
+        """The GPUs with their numbers; None when nvidia-smi does not work. A measurement up to max_age seconds old
+        is used again (the collector takes one every 15 s, so an open page starts no extra nvidia-smi)."""
+        last = c.state.get("gpu_last")
+        if last and time.time() - last[0] <= max_age:
+            return last[1]
         try:
-            gpus = parse_gpus(await run(c.settings.nvidia_smi, f"--query-gpu={GPU_FIELDS}", "--format=csv,noheader,nounits"))
+            out = parse_gpus(await run(c.settings.nvidia_smi, f"--query-gpu={GPU_FIELDS}", "--format=csv,noheader,nounits"))
         except Exception:  # noqa: BLE001
-            return {"available": False, "gpus": [], "processes": []}
+            out = None
+        c.state["gpu_last"] = (time.time(), out)
+        return out
+
+    async def snapshot(self, c: Context) -> dict:
+        lock = c.state.setdefault("gpu_lock", asyncio.Lock())
+        async with lock:  # several tabs at once share one round
+            gpus = await self.gpus(c, max_age=MAX_AGE)
+            if gpus is None:
+                return {"available": False, "gpus": [], "processes": []}
+            last = c.state.get("gpu_procs")
+            if not last or time.time() - last[0] > MAX_AGE:
+                last = c.state["gpu_procs"] = (time.time(), await self.processes(c, gpus))
+        shown = [{k: v for k, v in g.items() if k != "uuid"} for g in gpus]
+        return {"available": True, "gpus": shown, "processes": last[1]}
+
+    async def processes(self, c: Context, gpus: list[dict]) -> list[dict]:
+        cfg = self.config(c)
         procs = []
         try:
             text = await run(c.settings.nvidia_smi, f"--query-compute-apps={PROC_FIELDS}", "--format=csv,noheader,nounits")
@@ -201,27 +225,24 @@ class GpuPlugin(Plugin):
                 )
         except Exception:  # noqa: BLE001
             pass
-        for g in gpus:
-            g.pop("uuid", None)
-        return {"available": True, "gpus": gpus, "processes": procs}
+        return procs
 
     async def collect(self, c: Context) -> None:
-        snap = await self.snapshot(c)
         rows = []
-        for g in snap["gpus"]:
+        for g in await self.gpus(c) or []:
             i = g["index"]
             for key, val in (("mem", g["mem_used"]), ("util", g["util"]), ("temp", g["temp"]), ("power", g["power"])):
                 if val is not None:
                     rows.append((f"gpu.{i}.{key}", val / 1024 if key == "mem" else val))
         if rows:
-            c.db.add_samples(rows)
+            await asyncio.to_thread(c.db.add_samples, rows)
 
     def router(self) -> APIRouter:
         r = APIRouter(tags=["gpu"])
 
         @r.get("/status")
         async def status(_: User = Depends(current_user), c: Context = Depends(ctx)):
-            snap = await self.snapshot(c)
+            snap = dict(await self.snapshot(c))
             slots = self.config(c).get("slots") or []
             snap["slots"] = slots
             snap["slot_now"] = current_slot(slots, time.localtime().tm_min)

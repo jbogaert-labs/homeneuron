@@ -30,6 +30,8 @@ async function draw(el, c, compact) {
   }
   el.innerHTML = html; paint(el, c);
 }
+const unit = (u) => (v) => `${v.toLocaleString(undefined, { maximumFractionDigits: 1 })}${u}`;
+
 export default {
   async overview(el, c) { await draw(el, c, true); c.every(15000, () => draw(el, c, true).catch(() => {})); },
   async render(root, c) {
@@ -40,10 +42,10 @@ export default {
       const d = await c.api(`/history?hours=${h}`);
       const pick = (k) => Object.fromEntries(Object.entries(d).filter(([n]) => n.endsWith('.' + k)).map(([n, v]) => ['GPU ' + n.split('.')[1], v]));
       const span = { since: Date.now() / 1000 - h * 3600, until: Date.now() / 1000 };
-      c.chart(root.querySelector('#mem'), pick('mem'), span);
-      c.chart(root.querySelector('#util'), pick('util'), { ...span, max: 100 });
-      c.chart(root.querySelector('#temp'), pick('temp'), span);
-      c.chart(root.querySelector('#power'), pick('power'), span);
+      c.chart(root.querySelector('#mem'), pick('mem'), { ...span, yfmt: unit(' GB') });
+      c.chart(root.querySelector('#util'), pick('util'), { ...span, max: 100, yfmt: unit('%') });
+      c.chart(root.querySelector('#temp'), pick('temp'), { ...span, yfmt: unit(' °C') });
+      c.chart(root.querySelector('#power'), pick('power'), { ...span, yfmt: unit(' W') });
     };
     c.rangePicker(root.querySelector('#rng'), 24, drawHist); await drawHist(24);
   },

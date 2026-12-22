@@ -67,6 +67,9 @@ def test_viewer_cannot_admin(admin):
     assert c.post("/api/users", json={"username": "kijk", "password": "kijker-wachtwoord", "role": "viewer"}).status_code == 200
     c.post("/api/auth/logout")
     c.post("/api/auth/login", json={"username": "kijk", "password": "kijker-wachtwoord"})
+    # A password chosen by an admin is replaced first.
+    assert c.get("/api/p/ollama/status").json()["detail"] == "password_change_required"
+    c.post("/api/auth/password", json={"current": "kijker-wachtwoord", "new": "eigen-wachtwoord-é"})
     assert c.get("/api/p/ollama/status").status_code == 200
     assert c.post("/api/p/ollama/unload", json={"model": "x", "confirm": "x"}).status_code == 403
     assert c.get("/api/users").status_code == 403
@@ -90,6 +93,8 @@ def test_oidc_link_and_login(client, settings, monkeypatch):
     c = client.ctx
     c.settings.oidc_issuer = "https://idp.example/app/"
     c.settings.oidc_client_id = "lokale-ai"
+    assert client.get("/api/auth/oidc/start").status_code == 404  # no SSO without a public URL
+    c.settings.public_url = "http://testserver"
     c.settings.oidc_client_secret = ""
     seen = {}
     sub = {"v": "user-123"}
@@ -275,7 +280,7 @@ def test_update_dir_outside_data_dir(tmp_path, monkeypatch):
 
 
 def test_mfa_seed_sealed_and_forced_password_change(client, settings):
-    from lokaleai.auth import bootstrap_admin, seal_plain_seeds
+    from lokaleai.auth import bootstrap_admin, seal_seeds
     from lokaleai.security import needs_rehash
 
     c = client.ctx
@@ -293,9 +298,23 @@ def test_mfa_seed_sealed_and_forced_password_change(client, settings):
     # MFA seed: stored sealed when a key is set; older plain seeds are sealed at start.
     secret = client.post("/api/auth/totp/begin", json={"password": "a fresh password"}).json()["secret"]
     assert client.post("/api/auth/totp/confirm", json={"code": totp_now(secret, time.time() - 30)}).status_code == 200
-    assert c.db.one("SELECT totp_secret FROM users WHERE username='boot'")["totp_secret"] == secret
+    # Without LAI_SECRET_KEY a key file in the data dir is used.
+    stored = c.db.one("SELECT totp_secret FROM users WHERE username='boot'")["totp_secret"]
+    keyfile = c.settings.data_dir / "secret.key"
+    assert stored.startswith("enc1:") and keyfile.stat().st_mode & 0o077 == 0
+    # An old plain seed, and one sealed with an earlier key, are sealed with the current key at start.
     c.settings.secret_key = "k" * 43
-    seal_plain_seeds(c)
+    seal_seeds(c)
+    c.settings.secret_key, c.settings.secret_key_old = "n" * 43, "k" * 43
+    keyfile.unlink()
+    seal_seeds(c)
+    c.settings.secret_key_old = ""
+    assert not keyfile.exists()
+    from lokaleai.security import unseal
+
+    assert unseal(c.db.one("SELECT totp_secret FROM users WHERE username='boot'")["totp_secret"], "n" * 43) == secret
+    c.db.execute("UPDATE users SET totp_secret=?", (secret,))
+    seal_seeds(c)
     stored = c.db.one("SELECT totp_secret FROM users WHERE username='boot'")["totp_secret"]
     assert stored.startswith("enc1:") and secret not in stored
     client.post("/api/auth/logout")

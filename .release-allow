@@ -1,0 +1,4 @@
+# Example and test addresses, not a real network.
+^tests/
+10\.0\.0\.5
+192\.168\.1\.0/24

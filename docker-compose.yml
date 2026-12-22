@@ -6,7 +6,7 @@
 # when you open it to the network, also set LAI_PROXY_KEY (clients send "Authorization: Bearer <key>").
 services:
   lokale-ai:
-    image: ghcr.io/jbogaert-labs/lokale-ai:v0.4.0  # or :latest
+    image: ghcr.io/jbogaert-labs/lokale-ai:v0.6.0  # the current release; v0.6 follows the 0.6.x fixes
     restart: unless-stopped
     network_mode: host
     environment:
@@ -15,16 +15,24 @@ services:
       LAI_OLLAMA_LOG_CMD: "true"
       LAI_PROXY_HOST: "127.0.0.1"   # 0.0.0.0 = the whole network: then set LAI_PROXY_KEY too
       # LAI_PROXY_KEY: a-long-random-key
+      # Seals the MFA seeds in the database. Without it a key file is made in the data volume; with it, keep it safe.
+      # LAI_SECRET_KEY: a-long-random-key
+      # Direct https next to the reverse proxy (needs a certificate you mount yourself):
+      # LAI_TLS_PORT: "8096"
+      # LAI_TLS_CERT: /certs/cert.pem
+      # LAI_TLS_KEY: /certs/key.pem
       # LAI_ADMIN_USER: admin
       # LAI_ADMIN_PASSWORD: change-me-please
     volumes:
       - lokale-ai-data:/data
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu]
+    # GPU view: uncomment on a machine with an NVIDIA card and the NVIDIA Container Toolkit.
+    # Everything else works without it, and Docker refuses to start this container when the toolkit is missing.
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
 volumes:
   lokale-ai-data:
