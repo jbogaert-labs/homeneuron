@@ -282,7 +282,7 @@ class ReauthIn(BaseModel):
 
 @router.get("/status")
 def status(request: Request, c: Context = Depends(ctx)):
-    from . import __version__
+    from . import __version__, appearance
 
     user = optional_user(request)
     needs_setup = c.db.one("SELECT 1 FROM users LIMIT 1") is None
@@ -297,6 +297,7 @@ def status(request: Request, c: Context = Depends(ctx)):
         "https_only": c.settings.secure_cookies,
         "public_url": c.settings.public_url if c.settings.secure_cookies else "",
         "tls_port": c.state.get("tls_port"),
+        "appearance": appearance.public(c),
     }
 
 

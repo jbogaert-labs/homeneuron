@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, crash, updates
+from . import __version__, appearance, crash, updates
 from .auth import USERNAME_PATTERN, bootstrap_admin, ensure_setup_token, find_user, seal_seeds, users_router
 from .auth import router as auth_router
 from .config import OFFICIAL_REPO, Settings
@@ -203,6 +203,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
     app.include_router(users_router)
     app.include_router(updates.router)
     app.include_router(crash.router)
+    app.include_router(appearance.router)
     c.plugins.mount(app)
 
     # ------------------------------------------------------------ plugins --

@@ -1,7 +1,10 @@
 // HomeNeuron shell: login, navigation, i18n, plugin loader and shared UI helpers.
+import { MODES, applyLook, mode, setMode, shrink } from './look.js';
+
 const $ = (s, r = document) => r.querySelector(s);
 const main = $('#main');
 const nav = $('#nav');
+applyLook({}); // light or dark at once; the rest follows with the first answer of the server
 
 // ---------------------------------------------------------------- i18n --
 const LANGS = ['en', 'nl'];
@@ -293,13 +296,17 @@ function renderNav(active) {
   const items = setupStep() ? [] : [['#/', t('overview')], ...state.plugins.filter((p) => p.enabled).map((p) => [`#/p/${p.id}`, L(p.name)]), null,
     ...(state.user.role === 'admin' ? [['#/admin', t('admin')]] : []), ['#/account', t('account')], ['#/about', t('about')]];
   nav.classList.remove('open');
-  nav.innerHTML = `<div class="top"><div class="brand">HomeNeuron<small>${esc(t('tagline'))}</small></div><button id="menu" aria-expanded="false" aria-controls="links">☰ ${esc(t('menu'))}</button></div><div class="links" id="links">${items.map((x) => (x ? `<a href="${x[0]}" class="${active === x[0] ? 'active' : ''}">${esc(x[1])}</a>` : '<div class="sep"></div>')).join('')}<div class="foot"><span>${esc(state.user.username)}</span><span class="spacer"></span><select id="lang" aria-label="${esc(t('language'))}">${LANGS.map((l) => `<option ${l === lang ? 'selected' : ''}>${l}</option>`).join('')}</select><button id="logout">${esc(t('logout'))}</button></div></div>`;
+  nav.innerHTML = `<div class="top"><div class="brand">${logo()}HomeNeuron<small>${esc(t('tagline'))}</small></div><button id="menu" aria-expanded="false" aria-controls="links">☰ ${esc(t('menu'))}</button></div><div class="links" id="links">${items.map((x) => (x ? `<a href="${x[0]}" class="${active === x[0] ? 'active' : ''}">${esc(x[1])}</a>` : '<div class="sep"></div>')).join('')}<div class="foot"><span>${esc(state.user.username)}</span><span class="spacer"></span><select id="lang" aria-label="${esc(t('language'))}">${LANGS.map((l) => `<option ${l === lang ? 'selected' : ''}>${l}</option>`).join('')}</select><select id="mode" aria-label="${esc(t('mode'))}">${modeOptions()}</select><button id="logout">${esc(t('logout'))}</button></div></div>`;
   $('#menu', nav).onclick = (e) => e.currentTarget.setAttribute('aria-expanded', nav.classList.toggle('open'));
   $('#lang', nav).onchange = async (e) => { lang = e.target.value; localStorage.setItem('lai.lang', lang); await loadLang(); route(); };
+  $('#mode', nav).onchange = (e) => setMode(e.target.value);
   $('#logout', nav).onclick = async () => { await api('/api/auth/logout', { body: {}, quiet: true }).catch(() => {}); state.user = null; state.secret = ''; location.hash = '#/login'; };
 }
 
 // -------------------------------------------------------------- pages --
+const logo = () => (state.authStatus?.appearance?.logo ? `<img class="logo" src="${esc(state.authStatus.appearance.logo)}" alt="">` : '');
+const modeOptions = () => MODES.map((m) => `<option value="${m}" ${m === mode() ? 'selected' : ''}>${esc(t('mode_' + m))}</option>`).join('');
+
 // Language choice before login (default follows the browser language).
 function langSwitch() {
   const card = $('.card.login', main); if (!card) return;
@@ -313,7 +320,7 @@ function insecurePage(s) {
   const links = [];
   if (/^https:\/\//i.test(s.public_url)) links.push(`<li><a href="${esc(s.public_url)}">${esc(s.public_url)}</a></li>`);
   if (s.tls_port) { const u = `https://${location.hostname}:${s.tls_port}/`; links.push(`<li><a href="${esc(u)}">${esc(u)}</a><br><span class="muted small">${esc(t('insecure_direct'))}</span></li>`); }
-  main.innerHTML = `<div class="card login"><h1>HomeNeuron</h1><p class="muted tagline">${esc(t('tagline'))}</p><p>${esc(t('insecure_page'))}</p><ul>${links.join('')}</ul><p class="muted small">${esc(t('insecure_tunnel', { p: port }))}</p><pre class="log">ssh -L ${esc(port)}:127.0.0.1:${esc(port)} ${esc(location.hostname)}</pre></div>`;
+  main.innerHTML = `<div class="card login"><h1>${logo()}HomeNeuron</h1><p class="muted tagline">${esc(t('tagline'))}</p><p>${esc(t('insecure_page'))}</p><ul>${links.join('')}</ul><p class="muted small">${esc(t('insecure_tunnel', { p: port }))}</p><pre class="log">ssh -L ${esc(port)}:127.0.0.1:${esc(port)} ${esc(location.hostname)}</pre></div>`;
   langSwitch();
 }
 
@@ -400,7 +407,7 @@ function loginPage() {
     return;
   }
   const sso = s.oidc.enabled ? `<p><a class="btn" href="/api/auth/oidc/start">${esc(t('login_with', { name: s.oidc.label }))}</a></p>` : '';
-  main.innerHTML = `<div class="card login"><h1>HomeNeuron</h1><p class="muted tagline">${esc(t('tagline'))}</p><form>${field(t('username'), '<input name="u" required autocomplete="username" autofocus>')}${field(t('password'), '<input name="p" type="password" required autocomplete="current-password">')}<p><button class="primary">${esc(t('login'))}</button></p><div class="err">${qs.get('error') ? esc(t('err.' + qs.get('error'))) : ''}</div></form>${sso}</div>`;
+  main.innerHTML = `<div class="card login"><h1>${logo()}HomeNeuron</h1><p class="muted tagline">${esc(t('tagline'))}</p><form>${field(t('username'), '<input name="u" required autocomplete="username" autofocus>')}${field(t('password'), '<input name="p" type="password" required autocomplete="current-password">')}<p><button class="primary">${esc(t('login'))}</button></p><div class="err">${qs.get('error') ? esc(t('err.' + qs.get('error'))) : ''}</div></form>${sso}</div>`;
   langSwitch();
   $('form', main).onsubmit = async (e) => {
     e.preventDefault();
@@ -462,7 +469,7 @@ async function accountPage() {
 
 // ---------------------------------------------------------------- admin --
 function adminTabs(active) {
-  const tabs = [['#/admin', 'tab_general'], ['#/admin/updates', 'tab_updates'], ['#/admin/crash', 'tab_crash']];
+  const tabs = [['#/admin', 'tab_general'], ['#/admin/look', 'tab_look'], ['#/admin/updates', 'tab_updates'], ['#/admin/crash', 'tab_crash']];
   return `<h1>${esc(t('admin'))}</h1><nav class="tabs">${tabs.map(([h, k]) => `<a href="${h}" class="${h === active ? 'on' : ''}">${esc(t(k))}</a>`).join('')}</nav>`
     + (state.user?.totp_enabled ? '' : `<p class="card warn">${esc(t('err.mfa_setup_required'))} <a href="#/account">${esc(t('account'))}</a></p>`);
 }
@@ -578,6 +585,49 @@ function clusterforgeCard(u) {
   return `<div class="card warn"><h2>${esc(t('cf_title'))}</h2><p>${esc(t('cf_warning'))}</p><ol>${['cf_step1', 'cf_step2', 'cf_step3', 'cf_step4'].map((k) => `<li>${esc(t(k, { v }))}</li>`).join('')}</ol><p class="muted">${esc(t('cf_lock'))}</p></div>`;
 }
 
+// Accent colour, background and logo. Every change shows at once; the colour and the switches are kept with Save.
+const SWATCHES = ['#1f6feb', '#0598bc', '#1a7f37', '#bf8700', '#e36209', '#cf222e', '#d63384', '#8250df'];
+function lookPage() {
+  const saved = state.authStatus.appearance;
+  const picture = (kind) => `<div class="card" id="${kind}"><h2>${esc(t('look_' + kind))}</h2><p class="muted">${esc(t(`look_${kind}_text`))}</p>${saved[kind] ? `<img class="preview" src="${esc(saved[kind])}" alt="${esc(t('look_' + kind))}">` : ''}
+    ${field(t('look_choose'), '<input type="file" accept="image/png,image/jpeg,image/webp">')}
+    ${saved[kind] ? `<p><button type="button" class="danger" data-rm="${kind}">${esc(t('look_remove'))}</button></p>` : ''}
+    ${kind === 'background' && saved.background ? `<label class="row"><input type="checkbox" name="on" ${saved.background_on ? 'checked' : ''}> ${esc(t('look_background_on'))}</label>${field(t('look_strength'), `<input type="range" name="s" min="10" max="100" step="5" value="${+saved.background_strength}">`)}<p><button type="button" class="primary" data-save>${esc(t('save'))}</button></p>` : ''}</div>`;
+  main.innerHTML = adminTabs('#/admin/look') + `<div class="card"><h2>${esc(t('look_accent'))}</h2><p class="muted">${esc(t('look_text'))}</p>
+    <div class="row" id="sw">${SWATCHES.map((s) => `<button type="button" class="swatch" data-c="${s}" aria-label="${s}"></button>`).join('')}</div>
+    <div class="row end">${field(t('look_own'), '<input type="color" name="c">')}${field(t('look_code'), '<input name="h" class="mono" size="9" maxlength="7" placeholder="#1f6feb" autocomplete="off">')}</div>
+    <p class="row"><button type="button" class="primary" data-save>${esc(t('save'))}</button><button type="button" id="std">${esc(t('look_standard'))}</button></p></div>${picture('background')}${picture('logo')}`;
+  const pick = $('[name=c]', main), code = $('[name=h]', main), on = $('[name=on]', main), strength = $('[name=s]', main);
+  const draft = { ...saved };
+  const show = () => {
+    pick.value = draft.accent || SWATCHES[0]; if (document.activeElement !== code) code.value = draft.accent;
+    main.querySelectorAll('.swatch').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.c === draft.accent)));
+    applyLook(draft);
+  };
+  const done = (look, text = t('saved')) => { state.authStatus.appearance = look; if (location.hash === '#/admin/look') route(); applyLook(look); toast(text); };
+  main.querySelectorAll('.swatch').forEach((b) => { b.style.background = b.dataset.c; b.onclick = () => { draft.accent = b.dataset.c; code.value = draft.accent; show(); }; });
+  pick.oninput = () => { draft.accent = pick.value; show(); };
+  code.oninput = () => { const v = code.value.trim().toLowerCase(); if (/^#?[0-9a-f]{6}$/.test(v) || !v) { draft.accent = v && `#${v.replace('#', '')}`; show(); } };
+  $('#std', main).onclick = () => { draft.accent = ''; code.value = ''; show(); };
+  if (on) on.onchange = () => { draft.background_on = on.checked; show(); };
+  if (strength) strength.oninput = () => { draft.background_strength = +strength.value; show(); };
+  main.querySelectorAll('[data-save]').forEach((b) => (b.onclick = async () => {
+    try { done(await api('/api/appearance', { method: 'PUT', body: { accent: draft.accent, background_on: draft.background_on, background_strength: draft.background_strength } })); } catch (e) { toast(errText(e)); }
+  }));
+  for (const kind of ['background', 'logo']) {
+    $(`#${kind} input[type=file]`, main).onchange = async (e) => {
+      const file = e.target.files[0]; if (!file) return;
+      try {
+        const small = await shrink(file, kind === 'logo' ? 256 : 2560, kind === 'logo' ? 'image/png' : 'image/jpeg').catch(() => { throw new ApiError(400, 'bad_image'); });
+        const form = new FormData(); form.append('file', small, kind);
+        done(await api(`/api/appearance/${kind}`, { form }));
+      } catch (x) { toast(errText(x)); e.target.value = ''; }
+    };
+  }
+  main.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = async () => { try { done(await api(`/api/appearance/${b.dataset.rm}`, { method: 'DELETE' })); } catch (e) { toast(errText(e)); } }));
+  show();
+}
+
 async function updatesPage(route) {
   main.innerHTML = adminTabs('#/admin/updates') + '<div id="upd"><p class="muted">…</p></div>';
   const box = $('#upd', main);
@@ -680,17 +730,19 @@ async function aboutPage() {
 // -------------------------------------------------------------- router --
 async function route() {
   clearTimers();
+  if (state.authStatus) applyLook(state.authStatus.appearance); // also drops a look that was tried but not saved
   const r = ++state.route;
   const h = location.hash.split('?')[0] || '#/';
   if (!state.authStatus) return; // still loading: start() draws the page
   if (!state.user) { renderNav(); loginPage(); return; }
-  const pages = ['#/admin', '#/admin/updates', '#/admin/crash', '#/account', '#/about'];
+  const pages = ['#/admin', '#/admin/look', '#/admin/updates', '#/admin/crash', '#/account', '#/about'];
   const active = h.startsWith('#/p/') || pages.includes(h) ? (h.startsWith('#/admin') ? '#/admin' : h) : '#/';
   renderNav(active);
   try {
     if (setupStep()) { await setupPage(setupStep()); return; }
     if (h.startsWith('#/p/')) await pluginPage(h.slice(4), r);
     else if (h === '#/admin') await adminPage(r);
+    else if (h === '#/admin/look') lookPage();
     else if (h === '#/admin/updates') await updatesPage(r);
     else if (h === '#/admin/crash') await crashPage(r);
     else if (h === '#/account') await accountPage(r);
@@ -708,6 +760,7 @@ async function start(navigate = true) {
   state.authStatus = await api('/api/auth/status', { quiet: true });
   state.user = state.authStatus.user;
   state.version = state.authStatus.version || '';
+  applyLook(state.authStatus.appearance);
   if (!setupStep()) state.secret = '';
   if (state.user?.must_change_pw) {
     state.plugins = [];
