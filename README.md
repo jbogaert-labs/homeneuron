@@ -20,7 +20,7 @@
 </p>
 
 <p align="center">
-  <a href="docs/install.md"><b>📖 Documentation</b></a> ·
+  <a href="https://docs.jbogaert.be/lokale-ai/"><b>📖 Documentation</b></a> ·
   <a href="https://github.com/orgs/jbogaert-labs/discussions">💬 Questions & ideas</a> ·
   <a href="https://github.com/sponsors/Jonasz1996">💖 Sponsor</a> ·
   <a href="https://buymeacoffee.com/jbogaertlabs">☕ Buy me a coffee</a>
@@ -51,7 +51,7 @@
 - **GPU view**: VRAM, load, temperature and power, which process uses the GPU, and an optional time-slot plan.
 - **Usage per app**: requests and tokens per client from 1 hour to 30 days, so you see which app uses your AI.
 - **Services**: health of the AI services on the box, what each one is for and who uses it, start/stop/restart with confirmation. Protected services stay locked.
-- **Plugins**: install AI services in one click (Ollama, Open WebUI, Whisper, Wyoming Whisper/Piper, ModLab AI worker), change settings and API keys later. Keys stay on the box.
+- **Plugins**: install AI services in one click (Ollama, Open WebUI, Whisper, Wyoming Whisper/Piper), change settings and API keys later. Keys stay on the box.
 - **Everything stays local**: no cloud AI, no telemetry. Local login with MFA; SSO (OIDC, e.g. Authentik) as an optional extra that only links to existing accounts.
 - English and Dutch interface, built-in **About & updates**.
 
@@ -65,19 +65,21 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 Add `-s -- --with-ollama` after `sudo bash` to install Ollama too. The script downloads the latest release,
 checks its checksum, installs what is missing (`python3-venv`, `curl`) and starts Lokale AI on port 8095.
 Running the same command again updates it; your settings in `/etc/lokale-ai.env` are kept and the database is
-backed up first. Open `http://<your-server>:8095`, log in with the first admin password from
-`/root/lokale-ai-admin.txt` and set up MFA under Account.
+backed up first. The last lines show the address and how to read the first admin password. After the first login
+you choose your own password and set up two-factor authentication with a QR code.
 
 ## Requirements
 
-Measured on a Debian 13 LXC: Lokale AI itself uses about 80 MB RAM at rest and 3 GB of disk. The models are what count.
+Lokale AI itself needs about 40 MB of disk and 60 to 80 MB of RAM (measured with 0.6.0 on Debian 13), with short peaks
+of 200 to 330 MB while people log in. Ollama takes about 3 GB of disk; the models are what count.
 
 | | Minimum | Recommended |
 |---|---|---|
 | CPU | 1 core (amd64 or arm64) | 4+ cores |
 | RAM | 512 MB + model size | 8 GB+ (depends on the model) |
-| Disk | 5 GB + models | 50 GB+ for several models |
+| Disk | 100 MB, plus 3 GB for Ollama and the models | 50 GB+ for several models |
 | Software | Linux with systemd, Python 3.11+, Ollama (or `--with-ollama`) | Docker for the container-based plugins |
+| Proxmox LXC | unprivileged, with nesting and keyctl enabled | |
 | GPU | not needed (small models run on CPU) | NVIDIA GPU with 8 GB+ VRAM |
 
 For reference: `qwen3:0.6b` ≈ 0.5 GB, an 8B model ≈ 5-6 GB.
@@ -91,6 +93,7 @@ For reference: `qwen3:0.6b` ≈ 0.5 GB, an 8B model ≈ 5-6 GB.
 
 ## Documentation
 
+[Documentation site](https://docs.jbogaert.be/lokale-ai/) ·
 [Installation and operation](docs/install.md) ·
 [Writing a plugin](docs/plugins.md) ·
 [ClusterForge role](docs/clusterforge.md) ·

@@ -1,0 +1,13 @@
+name: Repository checks
+# Shared by all projects: Dutch text in the English version, dead links, own names and private addresses.
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    uses: jbogaert-labs/.github/.github/workflows/repo-checks.yml@main
+    secrets:
+      OWN_NAMES: ${{ secrets.OWN_NAMES }}

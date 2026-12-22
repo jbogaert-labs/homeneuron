@@ -36,15 +36,24 @@ _IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 _IPV6 = re.compile(r"\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}\b", re.I)
 _EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")
 _URL_HOST = re.compile(r"(?i)\b(https?|wss?)://[^/\s\"'<>]+")
+_AUTH = re.compile(r"(?i)(\b(?:proxy-)?authorization[\"']?\s*[:=]\s*[\"']?)[^\r\n\"',]+")
+# Names on private networks, and the name of this machine.
+_LOCAL_HOST = re.compile(r"(?i)\b(?:[a-z0-9-]+\.)+(?:lan|local|localdomain|home|internal|intern|intranet|home\.arpa)\b")
+_HOSTNAME = "" if platform.node().lower() in ("localhost", "lokale-ai", "lokaleai") else platform.node()
 _HOME = re.compile(r"/(home|Users)/[^/\s\"']+")
 
 
 def redact(text: str) -> str:
     """Remove secrets and anything that identifies the installation (addresses, host names, mail, user dirs)."""
-    text = _SECRET_RE.sub(lambda m: m.group(1) + "***", text or "")
-    text = re.sub(r"(?i)bearer\s+[a-z0-9._~+/=-]+", "Bearer ***", text)
+    # Whole credentials first: "Authorization: Bearer x" would otherwise lose only the word "Bearer".
+    text = re.sub(r"(?i)\b(bearer|basic)\s+[a-z0-9._~+/=-]+", r"\1 ***", text or "")
+    text = _AUTH.sub(lambda m: m.group(1) + "***", text)
+    text = _SECRET_RE.sub(lambda m: m.group(1) + "***", text)
     text = _URL_HOST.sub(lambda m: m.group(1) + "://<host>", text)
     text = _EMAIL.sub("<email>", text)
+    text = _LOCAL_HOST.sub("<host>", text)
+    if len(_HOSTNAME) > 3:
+        text = re.sub(rf"(?i)\b{re.escape(_HOSTNAME)}\b", "<host>", text)
     text = _IPV4.sub("<ip>", text)
     text = _IPV6.sub("<ip>", text)
     return _HOME.sub(lambda m: f"/{m.group(1)}/<user>", text)

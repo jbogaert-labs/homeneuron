@@ -6,6 +6,7 @@ confirmation, it needs an admin with MFA, and it is written to the audit log.
 
 from __future__ import annotations
 
+import asyncio
 import time
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -92,7 +93,7 @@ class OllamaPlugin(Plugin):
         rows = [("ollama.up", up)]
         for m in ps.get("models", []):
             rows.append((f"ollama.vram.{m.get('name')}", round(m.get("size_vram", 0) / 1e9, 3)))
-        c.db.add_samples(rows)
+        await asyncio.to_thread(c.db.add_samples, rows)
 
     def router(self) -> APIRouter:
         r = APIRouter(tags=["ollama"])
@@ -104,8 +105,10 @@ class OllamaPlugin(Plugin):
                 ps = await ollama_get(c, "/api/ps")
             except Exception as exc:  # noqa: BLE001
                 return {"reachable": False, "error": type(exc).__name__, "models": []}
+            loaded = ps.get("models", [])
+            used_by = await asyncio.to_thread(lambda: [last_clients(c, m.get("name", "")) for m in loaded])
             models = []
-            for m in ps.get("models", []):
+            for m, users in zip(loaded, used_by, strict=True):
                 models.append(
                     {
                         "name": m.get("name"),
@@ -114,7 +117,7 @@ class OllamaPlugin(Plugin):
                         "expires_at": m.get("expires_at"),
                         "details": m.get("details", {}),
                         "context_length": m.get("context_length"),
-                        "used_by": last_clients(c, m.get("name", "")),
+                        "used_by": users,
                     }
                 )
             return {"reachable": True, "version": version, "models": models}

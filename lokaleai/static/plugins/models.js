@@ -1,7 +1,7 @@
 // Model library: list, download with size estimate, delete with typed confirmation.
 async function list(el, c) {
   const d = await c.api('/list');
-  if (!d.reachable) { el.innerHTML = `<p><span class="dot bad"></span>Ollama ✗</p><p class="muted">${c.esc(c.t('no_ollama'))} <a href="#/p/catalog">${c.esc(c.t('plugins'))}</a></p>`; return d; }
+  if (!d.reachable) { el.innerHTML = `<p><span class="dot bad"></span>Ollama ✗</p>${c.noOllama()}`; return d; }
   let html = `<div class="stats"><div class="stat"><div class="v">${d.unique ?? d.models.length}</div><div class="l">${c.esc(c.t('library'))}</div></div><div class="stat"><div class="v">${c.fmt.bytes(d.total)}</div><div class="l">${c.esc(c.t('size'))}</div></div><div class="stat"><div class="v">${d.free == null ? c.esc(c.t('unknown')) : c.fmt.bytes(d.free)}</div><div class="l">${c.esc(c.t('free'))}</div></div></div>`;
   html += `<table><tr><th>${c.esc(c.t('model'))}</th><th>${c.esc(c.t('params'))}</th><th>${c.esc(c.t('quant'))}</th><th class="num">${c.esc(c.t('size'))}</th><th>${c.esc(c.t('last_used'))}</th><th></th></tr>`;
   for (const m of d.models) {
@@ -46,7 +46,7 @@ async function pulls(el, c) {
 export default {
   async overview(el, c) {
     const d = await c.api('/list');
-    el.innerHTML = d.reachable ? `<div class="stats"><div class="stat"><div class="v">${d.unique ?? d.models.length}</div><div class="l">${c.esc(c.t('library'))}</div></div><div class="stat"><div class="v">${c.fmt.bytes(d.total)}</div><div class="l">${c.esc(c.t('size'))}</div></div><div class="stat"><div class="v">${d.free == null ? '–' : c.fmt.bytes(d.free)}</div><div class="l">${c.esc(c.t('free'))}</div></div></div>` : `<p><span class="dot bad"></span>Ollama ✗</p><p class="muted">${c.esc(c.t('no_ollama'))} <a href="#/p/catalog">${c.esc(c.t('plugins'))}</a></p>`;
+    el.innerHTML = d.reachable ? `<div class="stats"><div class="stat"><div class="v">${d.unique ?? d.models.length}</div><div class="l">${c.esc(c.t('library'))}</div></div><div class="stat"><div class="v">${c.fmt.bytes(d.total)}</div><div class="l">${c.esc(c.t('size'))}</div></div><div class="stat"><div class="v">${d.free == null ? '–' : c.fmt.bytes(d.free)}</div><div class="l">${c.esc(c.t('free'))}</div></div></div>` : `<p><span class="dot bad"></span>Ollama ✗</p>${c.noOllama()}`;
   },
   async render(root, c) {
     root.innerHTML = `${c.isAdmin ? `<div class="card" id="pull"></div>` : ''}<div class="card" id="prog"></div><div class="card" id="lib"></div>`;
@@ -54,10 +54,13 @@ export default {
     const prog = root.querySelector('#prog');
     await list(lib, c);
     const tick = async () => { const busy = await pulls(prog, c); prog.hidden = !prog.innerHTML; if (!busy && prog.dataset.busy === '1') list(lib, c); prog.dataset.busy = busy ? '1' : '0'; };
-    await tick(); c.every(2000, () => tick().catch(() => {}));
+    await tick();
+    // Ask for progress only while a download runs; a slow check catches one started in another tab.
+    let n = 0;
+    c.every(2000, () => { if (prog.dataset.busy === '1' || ++n % 15 === 0) tick().catch(() => {}); });
     if (!c.isAdmin) return;
     const box = root.querySelector('#pull');
-    box.innerHTML = `<h2>${c.esc(c.t('pull'))}</h2><form class="row"><input name="m" placeholder="${c.esc(c.t('pull_hint'))}" required size="32"><button type="button" id="est">${c.esc(c.t('estimate'))}</button><button class="primary">${c.esc(c.t('pull_start'))}</button></form><p id="estout" class="muted"></p>`;
+    box.innerHTML = `<h2>${c.esc(c.t('pull'))}</h2><form class="row"><input name="m" aria-label="${c.esc(c.t('model'))}" placeholder="${c.esc(c.t('pull_hint'))}" required size="32"><button type="button" id="est">${c.esc(c.t('estimate'))}</button><button class="primary">${c.esc(c.t('pull_start'))}</button></form><p id="estout" class="muted"></p>`;
     const form = box.querySelector('form'); const go = form.querySelector('.primary'); const out = box.querySelector('#estout');
     form.m.oninput = () => { go.disabled = false; out.textContent = ''; };
     box.querySelector('#est').onclick = async () => {

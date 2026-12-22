@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Lokale AI installer. Run as root from an unpacked release bundle:
 #   sudo ./deploy/install.sh            # new install or update to this bundle
-#   sudo ./deploy/install.sh --terug    # roll back to the previous version (alias: --rollback)
+#   sudo ./deploy/install.sh --rollback # go back to the previous version
 #   sudo ./deploy/install.sh --port 8095 --managed-by clusterforge
 #   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
 #   sudo ./deploy/install.sh --no-firewall          # leave ufw alone (e.g. when ClusterForge manages it)
 #   sudo ./deploy/install.sh --with-ollama          # also install Ollama (official installer, needs internet)
 #   sudo ./deploy/install.sh --allow-from 192.168.1.0/24,10.0.0.5  # ufw: who may reach the web port (default: private ranges)
-#   sudo ./deploy/install.sh --admin-user jonas     # name of the first admin (new installs only; asked when interactive, else admin)
-#   sudo ./deploy/install.sh --verwijder [--purge]  # remove (alias --uninstall); --purge also deletes data
-#   sudo ./deploy/install.sh --lang nl              # messages in Dutch (alias --taal; default follows LAI_LANG/LANG)
+#   sudo ./deploy/install.sh --admin-user alex      # name of the first admin (new installs only; asked when interactive, else admin)
+#   sudo ./deploy/install.sh --uninstall [--purge]  # remove; --purge also deletes data and settings
+#   sudo ./deploy/install.sh --lang nl              # messages in Dutch (default follows LAI_LANG/LANG)
 # Lost MFA or password: sudo -u lokaleai /opt/lokale-ai/current/venv/bin/lokale-ai admin reset-mfa USER
 # Works offline: all Python wheels ship in wheels/. Does not touch Ollama or other services.
 set -euo pipefail
@@ -53,14 +53,14 @@ while [[ $# -gt 0 ]]; do
         cat <<'HELP'
 Lokale AI installer. Voer uit als root vanuit een uitgepakte release-bundel:
   sudo ./deploy/install.sh            # nieuwe installatie of update naar deze bundel
-  sudo ./deploy/install.sh --terug    # terug naar de vorige versie (alias: --rollback)
+  sudo ./deploy/install.sh --rollback # terug naar de vorige versie (alias: --terug)
   sudo ./deploy/install.sh --port 8095 --managed-by clusterforge
   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
   sudo ./deploy/install.sh --no-firewall          # ufw niet aanraken (bv. als ClusterForge het beheert)
   sudo ./deploy/install.sh --with-ollama          # ook Ollama installeren (officiële installer, internet nodig)
   sudo ./deploy/install.sh --allow-from 192.168.1.0/24,10.0.0.5  # ufw: wie de webpoort mag bereiken (standaard: privébereiken)
-  sudo ./deploy/install.sh --admin-user jonas     # naam van de eerste beheerder (alleen nieuwe installaties; gevraagd als interactief, anders admin)
-  sudo ./deploy/install.sh --verwijder [--purge]  # verwijderen (alias --uninstall); --purge wist ook de data
+  sudo ./deploy/install.sh --admin-user alex      # naam van de eerste beheerder (alleen nieuwe installaties; gevraagd als interactief, anders admin)
+  sudo ./deploy/install.sh --uninstall [--purge]  # verwijderen (alias: --verwijder); --purge wist ook data en instellingen
   sudo ./deploy/install.sh --lang en              # meldingen in het Engels (alias --taal; standaard volgt LAI_LANG/LANG)
 MFA of wachtwoord kwijt: sudo -u lokaleai /opt/lokale-ai/current/venv/bin/lokale-ai admin reset-mfa GEBRUIKER
 Werkt offline: alle Python-wheels zitten in wheels/. Raakt Ollama en andere diensten niet aan.
@@ -78,7 +78,7 @@ say() { printf '\033[1;34m[lokale-ai]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[lokale-ai]\033[0m %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "$(t "Run as root." "Voer uit als root.")"
 
-env_get() { grep -E "^$1=" "$ENVF" 2>/dev/null | tail -1 | cut -d= -f2-; }
+env_get() { grep -E "^$1=" "$ENVF" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 
 health() {
   local port host
@@ -100,38 +100,59 @@ port_busy() {
   return 1
 }
 
+# Exit status of a no-op run by systemd as the service user with the given unit properties.
+sandbox_probe() {
+  local rc=0 p
+  local -a args=()
+  for p in "$@"; do args+=(-p "$p"); done
+  systemd-run --quiet --wait --collect -p User="$SVC_USER" "${args[@]}" /bin/true >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+
+# Some containers (unprivileged LXC without nesting) refuse parts of the systemd sandbox. Try both parts with a
+# no-op and relax only what this machine really refuses. The app's own log or exit status plays no role here.
+# Statuses from systemd.exec(5): 226 NAMESPACE, 228 SECCOMP, 232 ADDRESS_FAMILIES.
+DROPIN=/etc/systemd/system/lokale-ai.service.d/10-container.conf
+tune_sandbox() {
+  command -v systemd-run >/dev/null || return 0
+  local ns sc
+  ns="$(sandbox_probe ProtectSystem=strict ProtectHome=yes PrivateTmp=yes ProtectKernelTunables=yes \
+    ProtectKernelModules=yes ProtectControlGroups=yes ProtectHostname=yes ProtectKernelLogs=yes)"
+  sc="$(sandbox_probe NoNewPrivileges=yes SystemCallArchitectures=native SystemCallFilter=@system-service \
+    SystemCallErrorNumber=EPERM RestrictNamespaces=yes RestrictRealtime=yes \
+    "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK")"
+  if [[ $ns != 226 && $sc != 228 && $sc != 232 ]]; then
+    if [[ -f $DROPIN && $ns == 0 && $sc == 0 ]]; then
+      rm -f "$DROPIN"
+      rmdir "$(dirname "$DROPIN")" 2>/dev/null || true
+      say "$(t "Full service sandbox works here: earlier relaxation removed." "Volledige sandbox werkt hier: eerdere versoepeling verwijderd.")"
+    fi
+    return 0
+  fi
+  mkdir -p "$(dirname "$DROPIN")"
+  {
+    echo "# Written by the Lokale AI installer: this machine refuses part of the service sandbox."
+    echo "[Service]"
+    if [[ $ns == 226 ]]; then
+      printf '%s\n' ProtectSystem=no ProtectHome=no PrivateTmp=no ProtectKernelTunables=no ProtectKernelModules=no \
+        ProtectControlGroups=no ProtectHostname=no ProtectKernelLogs=no
+    fi
+    if [[ $sc == 228 || $sc == 232 ]]; then
+      printf '%s\n' SystemCallFilter= RestrictAddressFamilies= RestrictNamespaces=no RestrictRealtime=no
+    fi
+  } > "$DROPIN"
+  say "$(t "WARNING: this machine refuses part of the service sandbox (status $ns/$sc). That part is switched off in $DROPIN. For an LXC container: enable nesting and run the installer again." "LET OP: deze machine weigert een deel van de service-sandbox (status $ns/$sc). Dat deel staat uit in $DROPIN. Bij een LXC-container: zet nesting aan en voer de installer opnieuw uit.")"
+}
+
 start_service() {
+  tune_sandbox
   systemctl daemon-reload
   systemctl enable lokale-ai.service lokale-ai-update.path lokale-ai-helper.service >/dev/null 2>&1 || true
   # The helper is optional for the web app: if it does not start, only service actions are unavailable.
   systemctl restart lokale-ai-helper.service || say "$(t "Warning: lokale-ai-helper did not start (service actions unavailable)." "Let op: lokale-ai-helper startte niet (acties op diensten niet beschikbaar).")"
   systemctl restart lokale-ai.service
   systemctl restart lokale-ai-update.path || true
-  if ! health; then
-    # Some containers (unprivileged LXC without nesting) refuse parts of the systemd sandbox. Relax only the
-    # kind that was refused: mount namespaces (226/NAMESPACE) or seccomp. The rest stays on.
-    local st
-    st="$(systemctl status lokale-ai.service 2>/dev/null || true)"
-    if grep -qE "226/NAMESPACE|/SECCOMP|/ADDRESS_FAMILIES" <<<"$st"; then
-      say "$(t "Container refuses part of the sandbox; relaxing only that part (drop-in)." "Container weigert een deel van de sandbox; alleen dat deel wordt versoepeld (drop-in).")"
-      mkdir -p /etc/systemd/system/lokale-ai.service.d
-      {
-        echo "[Service]"
-        if grep -q "226/NAMESPACE" <<<"$st"; then
-          printf '%s\n' ProtectSystem=no ProtectHome=no PrivateTmp=no ProtectKernelTunables=no ProtectKernelModules=no \
-            ProtectControlGroups=no ProtectHostname=no ProtectKernelLogs=no
-        fi
-        if grep -qE "/SECCOMP|/ADDRESS_FAMILIES" <<<"$st"; then
-          printf '%s\n' SystemCallFilter= RestrictAddressFamilies= RestrictNamespaces=no RestrictRealtime=no
-        fi
-      } > /etc/systemd/system/lokale-ai.service.d/10-container.conf
-      systemctl daemon-reload
-      systemctl restart lokale-ai.service
-      health || return 1
-    else
-      return 1
-    fi
-  fi
+  health
 }
 
 if [[ $ACTION == uninstall ]]; then
@@ -150,6 +171,7 @@ if [[ $ACTION == uninstall ]]; then
   fi
   if [[ $PURGE == 1 ]]; then
     rm -rf "$DATA" "$ENVF" /root/lokale-ai-admin.txt /var/lib/lokale-ai-update /var/lib/lokale-ai-backups /etc/lokale-ai
+    rmdir /var/lib/lokale-ai-services 2>/dev/null || true  # only when no service from the catalog is left in it
     userdel "$SVC_USER" 2>/dev/null || true
     say "$(t "Removed, including data and settings." "Verwijderd, inclusief data en instellingen.")"
   else
@@ -166,7 +188,11 @@ as_svc() { runuser -u "$SVC_USER" -- "$@"; }
 
 backup_db() {
   id "$SVC_USER" >/dev/null 2>&1 || return 0
-  as_svc test -f "$DATA/lokaleai.db" || return 0
+  if ! as_svc test -f "$DATA/lokaleai.db"; then
+    [[ ! -e $DATA/lokaleai.db && ! -L $DATA/lokaleai.db ]] \
+      || say "$(t "WARNING: $DATA/lokaleai.db is not a file the service user can read; no database backup made." "LET OP: $DATA/lokaleai.db is geen bestand dat de servicegebruiker kan lezen; geen databaseback-up gemaakt.")"
+    return 0
+  fi
   install -d -o root -g root -m 0700 "$BACKUPS"
   [[ "$(stat -c %U "$BACKUPS")" == root && ! -L "$BACKUPS" ]] || die "Unsafe backup directory $BACKUPS"
   local name tmp
@@ -187,6 +213,31 @@ PYEOF
   as_svc rm -f "$tmp"
   chmod 0600 "$BACKUPS/$name/lokaleai.db"
   say "$(t "Database backup" "Databaseback-up"): $BACKUPS/$name"
+}
+
+# Versions before 0.5.0 kept backups in the data dir, with unsealed MFA seeds. Move them to the root-only place:
+# the service user reads and deletes, root only writes its own copy.
+move_old_backups() {
+  local old="$DATA/backups" n newest
+  id "$SVC_USER" >/dev/null 2>&1 && as_svc test -d "$old" || return 0
+  newest="$(basename "$(newest_backup)")"
+  [[ -n $newest ]] || return 0
+  while IFS= read -r -d '' n; do
+    [[ $n =~ ^[0-9]{8}-[0-9]{6}$ ]] || continue
+    # Never let one of these pass for the newest backup (that is the one a rollback restores).
+    if [[ $n < $newest && ! -e $BACKUPS/$n ]] && as_svc test -f "$old/$n/lokaleai.db"; then
+      install -d -o root -g root -m 0700 "$BACKUPS/$n"
+      if ! as_svc cat "$old/$n/lokaleai.db" > "$BACKUPS/$n/lokaleai.db"; then
+        rm -rf -- "${BACKUPS:?}/$n"
+        continue
+      fi
+      chmod 0600 "$BACKUPS/$n/lokaleai.db"
+    fi
+    as_svc rm -f -- "$old/$n/lokaleai.db" "$old/$n/lokaleai.db-wal" "$old/$n/lokaleai.db-shm" || true
+    rmdir -- "$old/$n" 2>/dev/null || true
+  done < <(as_svc find "$old" -mindepth 1 -maxdepth 1 -type d -printf '%f\0')
+  rmdir -- "$old" 2>/dev/null || true
+  say "$(t "Older database backups moved to $BACKUPS (root only)." "Oudere databaseback-ups verplaatst naar $BACKUPS (alleen root).")"
 }
 
 # Keep the newest 5. Names are made by backup_db (digits and a dash), anything else is left alone.
@@ -265,16 +316,20 @@ install -d -m 0755 "$PREFIX/releases"
 # The data dir belongs to the service user, so root never reads or writes through it: the service user makes
 # the copy (it can only read what it may read anyway) and streams it into a directory that only root can write.
 backup_db
+move_old_backups
 prune_backups
 
 mkdir -p "$REL"
 "$PY" -m venv "$REL/venv"
 if [[ -d $HERE/wheels ]]; then
-  if ! "$REL/venv/bin/pip" install --quiet --no-index --find-links "$HERE/wheels" lokale-ai; then
+  REQ="$HERE/deploy/requirements-bundle.txt"  # fixed versions with hashes
+  if ! { "$REL/venv/bin/pip" install --quiet --no-index --find-links "$HERE/wheels" --require-hashes -r "$REQ" \
+    && "$REL/venv/bin/pip" install --quiet --no-index --no-deps --find-links "$HERE/wheels" lokale-ai; }; then
     # E.g. a newer Python than the bundled wheels: fall back to PyPI when there is internet.
     PYV="$("$PY" -V 2>&1 | cut -d' ' -f2)"
     say "$(t "Bundled wheels do not fit Python $PYV; trying PyPI." "Meegeleverde wheels passen niet bij Python $PYV; PyPI wordt geprobeerd.")"
-    "$REL/venv/bin/pip" install --quiet --find-links "$HERE/wheels" lokale-ai \
+    { "$REL/venv/bin/pip" install --quiet --find-links "$HERE/wheels" --require-hashes -r "$REQ" \
+      && "$REL/venv/bin/pip" install --quiet --no-index --no-deps --find-links "$HERE/wheels" lokale-ai; } \
       || { rm -rf "$REL"; die "$(t "Python packages could not be installed (no matching wheels and no PyPI access)." "Python-pakketten konden niet geïnstalleerd worden (geen passende wheels en geen toegang tot PyPI).")"; }
   fi
 else
@@ -326,6 +381,54 @@ if grep -qE '^LAI_PUBLIC_URL=https://' "$ENVF" && grep -qx 'LAI_SECURE_COOKIES=0
   say "$(t "Session cookie is now Secure (HTTPS only): log in via $(grep -E '^LAI_PUBLIC_URL=' "$ENVF" | cut -d= -f2-)." "Sessiecookie is nu Secure (alleen HTTPS): meld aan via $(grep -E '^LAI_PUBLIC_URL=' "$ENVF" | cut -d= -f2-).")"
 fi
 
+# Direct HTTPS next to the plain web port, with a certificate made here. Logging in then also works without the
+# reverse proxy (the session cookie needs HTTPS once the public URL is https). LAI_TLS_PORT=0 switches it off.
+TLS_DIR=/etc/lokale-ai/tls
+TLS_NEW=0
+if ! grep -q '^LAI_TLS_PORT=' "$ENVF"; then
+  WEB="$(env_get LAI_PORT)"
+  TLSP=$((${WEB:-8095} + 1))
+  if ! command -v openssl >/dev/null; then
+    say "$(t "openssl not found: no direct HTTPS port. Install openssl and run this again to get one." "openssl niet gevonden: geen rechtstreekse HTTPS-poort. Installeer openssl en voer dit opnieuw uit.")"
+  elif command -v ss >/dev/null && grep -q . <<<"$(ss -Hltn "sport = :$TLSP" 2>/dev/null)"; then
+    say "$(t "Port $TLSP is in use: no direct HTTPS port. Choose one with --set LAI_TLS_PORT=..." "Poort $TLSP is in gebruik: geen rechtstreekse HTTPS-poort. Kies er een met --set LAI_TLS_PORT=...")"
+  else
+    printf 'LAI_TLS_PORT=%s\n' "$TLSP" >> "$ENVF"
+    TLS_NEW=1
+  fi
+fi
+TLSP="$(env_get LAI_TLS_PORT)"
+[[ $TLSP =~ ^[1-9][0-9]{1,4}$ ]] || TLSP=""
+
+# Make the certificate, or renew our own one when it runs out within 90 days. A certificate of your own
+# (LAI_TLS_CERT/LAI_TLS_KEY, or files put in the same place) is left alone.
+make_cert() {
+  [[ -n $TLSP && -z "$(env_get LAI_TLS_CERT)" ]] || return 0
+  command -v openssl >/dev/null || return 0
+  if [[ -f $TLS_DIR/cert.pem ]]; then
+    grep -q "Lokale AI self-signed" <<<"$(openssl x509 -in "$TLS_DIR/cert.pem" -noout -subject 2>/dev/null)" || return 0
+    openssl x509 -in "$TLS_DIR/cert.pem" -noout -checkend 7776000 >/dev/null 2>&1 && return 0
+  fi
+  local host san ip tmp
+  host="$(hostname 2>/dev/null | tr -cd 'A-Za-z0-9.-' | cut -c1-60)"
+  host="${host:-lokale-ai}"
+  san="DNS:$host,DNS:localhost,IP:127.0.0.1"
+  for ip in $(hostname -I 2>/dev/null || true); do san+=",IP:$ip"; done
+  install -d -o root -g root -m 0755 /etc/lokale-ai
+  install -d -o root -g "$SVC_USER" -m 0750 "$TLS_DIR"
+  tmp="$(mktemp -d)"
+  if (umask 077; openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 825 \
+    -subj "/O=Lokale AI self-signed/CN=$host" -addext "subjectAltName=$san" \
+    -keyout "$tmp/key.pem" -out "$tmp/cert.pem" >/dev/null 2>&1); then
+    install -o root -g "$SVC_USER" -m 0640 "$tmp/key.pem" "$TLS_DIR/key.pem"
+    install -o root -g "$SVC_USER" -m 0644 "$tmp/cert.pem" "$TLS_DIR/cert.pem"
+  else
+    say "$(t "Making the certificate failed; the direct HTTPS port stays off." "Certificaat maken mislukt; de rechtstreekse HTTPS-poort blijft uit.")"
+  fi
+  rm -rf "$tmp"
+}
+make_cert
+
 # First install without --admin-user: ask for a name on the terminal (also works for curl | bash), never
 # silently keep the well-known "admin" when someone is there to answer.
 if [[ $FIRST == 1 && -z $ADMIN_USER ]] && { exec 3</dev/tty; } 2>/dev/null; then
@@ -359,6 +462,14 @@ if [[ $FIREWALL == 1 ]] && command -v ufw >/dev/null && grep -q "Status: active"
     done
     say "$(t "ufw: port ${LPORT:-8095}/tcp opened for" "ufw: poort ${LPORT:-8095}/tcp geopend voor") $ALLOW_FROM"
   fi
+  # The direct HTTPS port gets the same sources as the web port has now (also when someone narrowed those).
+  if [[ $TLS_NEW == 1 ]] && ! grep -qE "^${TLSP}/tcp .*ALLOW" <<<"$(ufw status)"; then
+    while read -r net; do
+      [[ $net == Anywhere ]] && net=any
+      ufw allow proto tcp from "$net" to any port "$TLSP" comment lokale-ai >/dev/null
+    done < <(ufw status | awk -v p="${LPORT:-8095}/tcp" '$1 == p && $2 == "ALLOW" { print ($3 == "IN" ? $4 : $3) }' | sort -u)
+    say "$(t "ufw: port ${TLSP}/tcp (direct HTTPS) opened for the same sources" "ufw: poort ${TLSP}/tcp (rechtstreekse HTTPS) geopend voor dezelfde bronnen")"
+  fi
 fi
 
 LPORT_CHECK="$(env_get LAI_PORT)"
@@ -380,8 +491,11 @@ install -d -o root -g "$SVC_USER" -m 0750 /var/lib/lokale-ai-update
 # install with this file, the units the app already manages are carried over, filtered by the helper's rules.
 install -d -o root -g root -m 0755 /etc/lokale-ai
 if [[ ! -f /etc/lokale-ai/protected ]]; then
-  printf '%s\n' "# One name part per line: units containing it are never started/stopped from Lokale AI." \
-    pentest orchestrator aiverslag ai-verslag > /etc/lokale-ai/protected
+  {
+    echo "# One name part per line: units containing it are never started/stopped from Lokale AI."
+    # An update from a version without this file keeps the names that were built in then.
+    [[ $FIRST == 1 ]] || printf '%s\n' pentest orchestrator aiverslag ai-verslag
+  } > /etc/lokale-ai/protected
   chmod 0644 /etc/lokale-ai/protected
 fi
 if [[ ! -f /etc/lokale-ai/units.allow ]]; then
@@ -401,14 +515,15 @@ PYEOF
     echo "# Units Lokale AI may start, stop and restart (one per line). Root-owned: edit as root."
     printf '%s\n' "$CURRENT" | "$REL/venv/bin/python" -c '
 import sys
-from lokaleai.helper import DENY_RE, PROTECTED_BUILTIN, UNIT_RE
+from lokaleai.helper import DENY_RE, PROTECTED_FALLBACK, UNIT_RE
 seen = set()
 for u in (ln.strip() for ln in sys.stdin):
-    if u and u not in seen and UNIT_RE.fullmatch(u) and not DENY_RE.fullmatch(u) and not any(p in u.lower() for p in PROTECTED_BUILTIN):
+    if u and u not in seen and UNIT_RE.fullmatch(u) and not DENY_RE.fullmatch(u) and not any(p in u.lower() for p in PROTECTED_FALLBACK):
         seen.add(u); print(u)'
   } > /etc/lokale-ai/units.allow
   chmod 0644 /etc/lokale-ai/units.allow
-  say "$(t "Allowed units for the root helper: /etc/lokale-ai/units.allow" "Toegelaten units voor de root-helper: /etc/lokale-ai/units.allow") ($(grep -vc '^#' /etc/lokale-ai/units.allow || true))"
+  UNITS="$(grep -vc '^#' /etc/lokale-ai/units.allow || true)"
+  [[ $UNITS == 0 ]] || say "$(t "Services you can start and stop from the web interface: $UNITS (list: /etc/lokale-ai/units.allow)." "Diensten die je vanuit de webinterface kan starten en stoppen: $UNITS (lijst: /etc/lokale-ai/units.allow).")"
 fi
 [[ -L $PREFIX/current ]] && ln -sfn "$(readlink -f "$PREFIX/current")" "$PREFIX/previous"
 ln -sfn "$REL" "$PREFIX/current"
@@ -429,7 +544,6 @@ if [[ -n $ADMIN_PW ]]; then
   sed -i '/^LAI_ADMIN_USER=/d;/^LAI_ADMIN_PASSWORD=/d' "$ENVF"
   umask 077
   printf 'user: %s\npassword: %s\n' "$ADMIN_USER" "$ADMIN_PW" > /root/lokale-ai-admin.txt
-  say "$(t "First admin: user '$ADMIN_USER', one-time password in /root/lokale-ai-admin.txt (you choose a new one at the first login; then set up MFA and delete the file)." "Eerste beheerder: gebruiker '$ADMIN_USER', eenmalig wachtwoord in /root/lokale-ai-admin.txt (bij de eerste aanmelding kies je een nieuw; stel daarna MFA in en wis het bestand).")"
 fi
 
 # Ollama is not part of Lokale AI: install it on request, otherwise point the way.
@@ -453,4 +567,22 @@ fi
 ls -1d "$PREFIX"/releases/* | sort -V | head -n -3 | while read -r old; do
   [[ "$(readlink -f "$PREFIX/current")" == "$old" || "$(readlink -f "$PREFIX/previous" 2>/dev/null)" == "$old" ]] || rm -rf "$old"
 done
-say "$(t "Lokale AI $VERSION is running on port" "Lokale AI $VERSION draait op poort") $(grep -E '^LAI_PORT=' "$ENVF" | cut -d= -f2)."
+
+# The last lines say where to go and how to log in.
+IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+IP="${IP:-localhost}"
+[[ $IP == *:* ]] && IP="[$IP]"
+URL="$(env_get LAI_PUBLIC_URL)"
+URL="${URL:-http://$IP:$(env_get LAI_PORT)}"
+SUDO=""
+command -v sudo >/dev/null && SUDO="sudo "
+say "$(t "Lokale AI $VERSION is running." "Lokale AI $VERSION draait.")"
+say "  $(t "Open:     " "Open:      ") $URL"
+if [[ -n $TLSP && -f $TLS_DIR/cert.pem ]]; then
+  say "  $(t "Or direct:" "Of direct: ") https://$IP:$TLSP  $(t "(own certificate: the browser warns once)" "(eigen certificaat: de browser waarschuwt eenmalig)")"
+fi
+if [[ -n $ADMIN_PW ]]; then
+  say "  $(t "User:     " "Gebruiker: ") $ADMIN_USER"
+  say "  $(t "Password: " "Wachtwoord:") ${SUDO}cat /root/lokale-ai-admin.txt"
+  say "$(t "The first login asks for a password of your own and sets up two-factor authentication. Delete the file after that." "Bij de eerste aanmelding kies je een eigen wachtwoord en stel je tweestapsverificatie in. Wis het bestand daarna.")"
+fi

@@ -1,7 +1,7 @@
 // Running models: what is in memory, who used it, load/unload on demand.
 async function draw(el, c, compact) {
   const s = await c.api('/status');
-  if (!s.reachable) { el.innerHTML = `<p><span class="dot bad"></span>${c.esc(c.t('unreachable'))}</p><p class="muted">${c.esc(c.t('no_ollama'))} <a href="#/p/catalog">${c.esc(c.t('plugins'))}</a></p>`; return; }
+  if (!s.reachable) { el.innerHTML = `<p><span class="dot bad"></span>${c.esc(c.t('unreachable'))}</p>${c.noOllama()}`; return; }
   const vram = s.models.reduce((a, m) => a + (m.size_vram || 0), 0);
   let html = `<div class="stats"><div class="stat"><div class="v">${s.models.length}</div><div class="l">${c.esc(c.t('loaded'))}</div></div><div class="stat"><div class="v">${c.fmt.bytes(vram)}</div><div class="l">${c.esc(c.t('vram'))}</div></div><div class="stat"><div class="v">${c.esc(s.version || '–')}</div><div class="l">${c.esc(c.t('version'))}</div></div></div>`;
   if (!s.models.length) html += `<p class="muted">${c.esc(c.t('none_loaded'))}</p>`;
@@ -23,6 +23,8 @@ async function draw(el, c, compact) {
   }));
 }
 
+const gb = (v) => `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`;
+
 export default {
   async overview(el, c) { await draw(el, c, true); c.every(15000, () => draw(el, c, true).catch(() => {})); },
   async render(root, c) {
@@ -33,7 +35,7 @@ export default {
     if (c.isAdmin) {
       const box = root.querySelector('#load');
       const lib = await c.rawApi('/api/p/models/list').catch(() => ({ models: [] }));
-      box.innerHTML = `<h2>${c.esc(c.t('load'))}</h2><form class="row"><select name="m">${lib.models.map((m) => `<option>${c.esc(m.name)}</option>`).join('')}</select><label class="row">${c.esc(c.t('keep_alive'))} <select name="k"><option>5m</option><option selected>30m</option><option>2h</option><option>-1</option></select></label><button class="primary">${c.esc(c.t('load'))}</button></form>`;
+      box.innerHTML = `<h2>${c.esc(c.t('load'))}</h2><form class="row"><select name="m" aria-label="${c.esc(c.t('model'))}">${lib.models.map((m) => `<option>${c.esc(m.name)}</option>`).join('')}</select><label class="row">${c.esc(c.t('keep_alive'))} <select name="k"><option>5m</option><option selected>30m</option><option>2h</option><option>-1</option></select></label><button class="primary">${c.esc(c.t('load'))}</button></form>`;
       box.querySelector('form').onsubmit = async (e) => {
         e.preventDefault(); const btn = e.target.querySelector('button'); btn.disabled = true;
         try { await c.api('/load', { body: { model: e.target.m.value, keep_alive: e.target.k.value } }); await draw(now, c, false); } catch (err) { c.toast(c.errText(err)); }
@@ -41,7 +43,7 @@ export default {
       };
     } else root.querySelector('#load').remove();
     const hist = root.querySelector('#hist');
-    const drawHist = async (h) => { const d = await c.api(`/history?hours=${h}`); const s = {}; for (const [k, v] of Object.entries(d)) s[k.replace('ollama.vram.', '')] = v; c.chart(hist, s, { since: Date.now() / 1000 - h * 3600, until: Date.now() / 1000 }); };
+    const drawHist = async (h) => { const d = await c.api(`/history?hours=${h}`); const s = {}; for (const [k, v] of Object.entries(d)) s[k.replace('ollama.vram.', '')] = v; c.chart(hist, s, { since: Date.now() / 1000 - h * 3600, until: Date.now() / 1000, yfmt: gb }); };
     c.rangePicker(root.querySelector('#rng'), 24, drawHist);
     await drawHist(24);
   },

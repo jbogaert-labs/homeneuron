@@ -35,6 +35,7 @@ The role pins a version (spec parameter `version`, e.g. `0.4.0`), never `latest`
 | `version` | latest tested | release tag |
 | `port` | `8095` | `--port` / `LAI_PORT` |
 | `public_url` | empty | `LAI_PUBLIC_URL` (e.g. `https://lokaleai.example`) |
+| `tls_port` | `port` + 1 | `--set LAI_TLS_PORT=…`; direct HTTPS for when the proxy is down, `0` = off. Open it in the firewall when CF manages that |
 | `secure_cookies` | auto | on when the public URL is https (`LAI_SECURE_COOKIES`) |
 | `oidc_issuer`, `oidc_client_id` | empty | `LAI_OIDC_ISSUER`, `LAI_OIDC_CLIENT_ID` (public client, PKCE) |
 | `oidc_client_secret` | empty, **secret** | `LAI_OIDC_CLIENT_SECRET` (only for confidential clients) |
@@ -67,7 +68,7 @@ What `install.sh` does, idempotently:
 2. New release in `/opt/lokale-ai/releases/<version>-<timestamp>/` (keeps 3), `current` / `previous` symlinks.
 3. Units `lokale-ai.service` (user `lokaleai`, sandboxed), `lokale-ai-helper.service` (root helper, unix
    socket `/run/lokale-ai-helper/helper.sock`), `lokale-ai-update.path` (self-update, inert when managed).
-4. Opens the port in an active ufw for private networks (skip with `--no-firewall`).
+4. Opens the web port and the direct HTTPS port in an active ufw for private networks (skip with `--no-firewall`).
 5. Waits up to 30 s for `/healthz`; if it does not come up it **rolls back automatically** and exits non-zero.
 
 `--managed-by clusterforge` sets `LAI_MANAGED_BY=clusterforge`: the self-update button under
@@ -85,9 +86,9 @@ health gate after install/update and for monitoring. `systemctl is-active lokale
 
 ## Rollback and removal
 
-* Roll back (release + database): `/opt/lokale-ai/current/deploy/install.sh --terug`
-* Remove, keep data: `/opt/lokale-ai/current/deploy/install.sh --verwijder`
-* Remove everything: `... --verwijder --purge`
+* Roll back (release + database): `/opt/lokale-ai/current/deploy/install.sh --rollback`
+* Remove, keep data: `/opt/lokale-ai/current/deploy/install.sh --uninstall`
+* Remove everything: `... --uninstall --purge`
 
 ## Backup (CF backup integration)
 

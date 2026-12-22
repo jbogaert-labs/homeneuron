@@ -49,7 +49,8 @@ async def probe_known(c: Context, ports: set[int]) -> dict[int, bool]:
     async def one(item: dict) -> tuple[int, bool]:
         try:
             res = await c.http.get(f"http://127.0.0.1:{item['port']}{item['path']}", timeout=3)
-            return item["port"], 200 <= res.status_code < 300
+            named = item.get("text", "") in res.text[:20000].lower()  # a common port: the page has to say so itself
+            return item["port"], 200 <= res.status_code < 300 and named
         except Exception:  # noqa: BLE001
             return item["port"], False
 
@@ -243,17 +244,28 @@ def bilingual(value, default: dict | None):
     return value
 
 
-async def unit_active(unit: str) -> str:
-    if not unit or not all(ch.isalnum() or ch in "@._-" for ch in unit):
-        return "unknown"
+async def units_active(units: set[str]) -> dict[str, str]:
+    """{unit: state} with one systemctl call for all of them (it answers one line per unit, in order)."""
+    names = sorted(u for u in units if u and u[0] != "-" and all(ch.isalnum() or ch in "@._-" for ch in u))
+    if not names:
+        return {}
     try:
         proc = await asyncio.create_subprocess_exec(
-            "systemctl", "is-active", unit, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
+            "systemctl", "is-active", "--", *names, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL
         )
         out, _ = await asyncio.wait_for(proc.communicate(), 5)
-        return out.decode().strip() or "unknown"
     except Exception:  # noqa: BLE001
-        return "unknown"
+        return {}
+    states = out.decode(errors="replace").split()
+    return dict(zip(names, states, strict=True)) if len(states) == len(names) else {}
+
+
+TIDY_EVERY = 600  # seconds between automatic discovery rounds (also runs when an admin opens the page)
+
+
+def own_ports(c: Context) -> set[int]:
+    s = c.settings
+    return {s.port, s.tls_port, s.proxy_port if s.proxy_enabled else 0} - {0}
 
 
 class ServicesPlugin(Plugin):
@@ -270,7 +282,7 @@ class ServicesPlugin(Plugin):
         {
             "key": "protected",
             "type": "json",
-            "default": ["pentest", "orchestrator", "ai-verslag", "aiverslag"],
+            "default": [],
             "label": {
                 "en": "Protected services: never started/stopped from here (matched against name or unit)",
                 "nl": "Beschermde diensten: nooit van hieruit starten/stoppen (vergeleken met naam of unit)",
@@ -366,7 +378,11 @@ class ServicesPlugin(Plugin):
         },
     }
 
-    async def check(self, c: Context, svc: dict) -> dict:
+    async def check_all(self, c: Context, services: list[dict]) -> list[dict]:
+        units = await units_active({s["unit"] for s in services if isinstance(s.get("unit"), str)})
+        return await asyncio.gather(*(self.check(c, s, units) for s in services))
+
+    async def check(self, c: Context, svc: dict, units: dict[str, str]) -> dict:
         out = {"name": svc.get("name", "?"), "http": None, "latency_ms": None, "unit": None}
         url = svc.get("url")
         if url:
@@ -378,7 +394,7 @@ class ServicesPlugin(Plugin):
                 out["http"] = 0
             out["latency_ms"] = round((time.time() - t) * 1000, 1)
         if svc.get("unit"):
-            out["unit"] = await unit_active(svc["unit"])
+            out["unit"] = units.get(svc["unit"], "unknown")
         elif svc.get("catalog"):
             res = await helper_call(c.settings.helper_socket, {"op": "compose", "id": svc["catalog"], "action": "ps"}, timeout=20)
             out["unit"] = compose_state(res.get("out", "")) if res.get("ok") else "unknown"
@@ -394,7 +410,12 @@ class ServicesPlugin(Plugin):
         Anything the admin removed from the list ("dismissed") is never added again; rows the admin added
         by hand ("manual") are never removed. Runs under the services lock, so edits are not lost."""
         async with setting_lock(c, "plugin.services"):
+            c.state["services_tidied"] = time.time()
             return await self._tidy(c)
+
+    async def tidy_if_older(self, c: Context, seconds: float) -> None:
+        if self.config(c).get("auto_tidy", True) and time.time() - c.state.get("services_tidied", 0) > seconds:
+            await self.tidy(c)
 
     async def _tidy(self, c: Context) -> list[dict]:
         from .catalog import native_unit
@@ -428,7 +449,7 @@ class ServicesPlugin(Plugin):
                 svc["unit"] = ""
             local_url = f"http://127.0.0.1:{item['port']}/" if item and item["port"] else None
             if local_url and not svc.get("unit") and not svc.get("catalog") and (svc.get("url") or "").startswith(local_url[:-1]):
-                if not (await probe_known(c, {item["port"]})).get(item["port"], False):
+                if "text" not in item and not (await probe_known(c, {item["port"]})).get(item["port"], False):
                     if not svc.get("manual"):
                         changes.append({"c": "removed_port", "n": svc.get("name"), "x": item["port"]})
                         continue
@@ -458,13 +479,13 @@ class ServicesPlugin(Plugin):
         have_units = {s.get("unit") for s in keep if s.get("unit")}
         have_names = {(s.get("name") or "").lower() for s in keep}
         ports = listening_ports()
-        found = suggest(ports, await running_units(), [], [], c.settings.port, await probe_known(c, ports))
+        found = suggest(ports, await running_units(), [], [], own_ports(c), await probe_known(c, ports))
         for f in found:
             if f.get("unknown") or f.get("remote") or "GPU" in f["source"]:
                 continue
             if f["name"].lower() in have_names or (f["unit"] and f["unit"] in have_units):
                 continue
-            if f["name"] in dismissed or (f["unit"] and f["unit"] in dismissed) or f["unit"] == "lokale-ai-helper.service":
+            if f["name"] in dismissed or (f["unit"] and f["unit"] in dismissed):
                 continue
             keep.append({"name": f["name"], "url": f["url"], "unit": f["unit"], "client": f["client"] or f["name"]})
             have_names.add(f["name"].lower())
@@ -510,18 +531,20 @@ class ServicesPlugin(Plugin):
         return out
 
     async def collect(self, c: Context) -> None:
-        if self.config(c).get("auto_tidy", True):
-            await self.tidy(c)
-        services = self.config(c).get("services") or []
-        results = await asyncio.gather(*(self.check(c, s) for s in services if isinstance(s, dict)))
+        await self.tidy_if_older(c, TIDY_EVERY)
+        services = [s for s in self.config(c).get("services") or [] if isinstance(s, dict)]
+        results = await self.check_all(c, services)
         if results:
-            c.db.add_samples([(f"svc.{r['name']}", 1.0 if r["up"] else 0.0) for r in results])
+            rows = [(f"svc.{r['name']}", 1.0 if r["up"] else 0.0) for r in results]
+            await asyncio.to_thread(c.db.add_samples, rows)
 
     def router(self) -> APIRouter:
         r = APIRouter(tags=["services"])
 
         @r.get("/status")
-        async def status(_: User = Depends(current_user), c: Context = Depends(ctx)):
+        async def status(opened: bool = False, user: User = Depends(current_user), c: Context = Depends(ctx)):
+            if opened and user.is_admin:  # someone opens the page: look for new services now, not in 10 minutes
+                await self.tidy_if_older(c, 60)
             services = [s for s in (self.config(c).get("services") or []) if isinstance(s, dict)]
             # Health checks fan out to every service (and the helper): share one round per 10 s between all
             # users and tabs, so a viewer reloading the page cannot multiply the load.
@@ -529,40 +552,14 @@ class ServicesPlugin(Plugin):
             lock = cache.setdefault("lock", asyncio.Lock())
             async with lock:
                 if time.time() - cache.get("at", 0) > 10 or cache.get("n") != len(services):
-                    cache["results"] = await asyncio.gather(*(self.check(c, s) for s in services))
+                    cache["results"] = await self.check_all(c, services)
                     cache["at"], cache["n"] = time.time(), len(services)
                 results = [dict(x) for x in cache["results"]]
-            since = time.time() - 86400
+            await asyncio.to_thread(self._describe, c, services, results)
             for svc, res in zip(services, results, strict=False):
-                row = c.db.one("SELECT AVG(value) AS a FROM samples WHERE series=? AND ts>?", (f"svc.{res['name']}", since))
-                res["uptime"] = None if row["a"] is None else round(row["a"] * 100, 1)
-                client = svc.get("client") or svc.get("name")
-                k0 = known_item(svc)
-                if k0 and k0["key"] == "ollama":  # Ollama serves every client
-                    cnt = c.db.one(
-                        "SELECT COUNT(*) AS n, GROUP_CONCAT(DISTINCT model) AS models FROM requests WHERE ts>?", (since,)
-                    )
-                else:
-                    cnt = c.db.one(
-                        "SELECT COUNT(*) AS n, GROUP_CONCAT(DISTINCT model) AS models FROM requests WHERE client=? AND ts>?",
-                        (client, since),
-                    )
-                res["requests_24h"] = cnt["n"]
-                res["protected"] = is_protected(svc, self.config(c).get("protected") or [])
-                res["manageable"] = bool(svc.get("unit") or svc.get("catalog") or adopt_stack(svc)) and not res["protected"]
-                res["catalog"] = svc.get("catalog")
-                ct = catalog_text(svc)
-                res["purpose"] = bilingual(svc.get("purpose"), ct.get("purpose")) or auto_purpose(svc)
-                if ct.get("name") and svc.get("name") == ct["name"].get("en"):
-                    res["label"] = ct["name"]  # shown in the UI language; "name" stays the stable key
-                res["plugin"] = svc.get("catalog") or plugin_for(svc)
-                res["used_by_manual"] = svc.get("used_by") or ""
-                res["used_by"] = [u for u in (svc.get("used_by") or "").split(",") if u.strip()]
                 k = known_item(svc)
                 if k and k["key"] == "ollama":
                     res["used_by"] += await self.ollama_users(c, services)
-                res["client"] = svc.get("client") or ""
-                res["models"] = [m for m in (cnt["models"] or "").split(",") if m]
             return {"services": results}
 
         @r.post("/action")
@@ -604,7 +601,7 @@ class ServicesPlugin(Plugin):
             ]
             ports = listening_ports()
             probes = await probe_known(c, ports)
-            found = suggest(ports, await running_units(), owners, clients, c.settings.port, probes)
+            found = suggest(ports, await running_units(), owners, clients, own_ports(c), probes)
             have = self.config(c).get("services") or []
             keys = {(s.get("name") or "").lower() for s in have} | {s.get("unit") for s in have if s.get("unit")}
             keys |= {s.get("url") for s in have if s.get("url")}
@@ -643,6 +640,35 @@ class ServicesPlugin(Plugin):
             return {"ok": True}
 
         return r
+
+    def _describe(self, c: Context, services: list[dict], results: list[dict]) -> None:
+        """Add what the database knows about each service (runs in a worker thread)."""
+        since = time.time() - 86400
+        for svc, res in zip(services, results, strict=False):
+            row = c.db.one("SELECT AVG(value) AS a FROM samples WHERE series=? AND ts>?", (f"svc.{res['name']}", since))
+            res["uptime"] = None if row["a"] is None else round(row["a"] * 100, 1)
+            client = svc.get("client") or svc.get("name")
+            k0 = known_item(svc)
+            if k0 and k0["key"] == "ollama":  # Ollama serves every client
+                cnt = c.db.one("SELECT COUNT(*) AS n, GROUP_CONCAT(DISTINCT model) AS models FROM requests WHERE ts>?", (since,))
+            else:
+                cnt = c.db.one(
+                    "SELECT COUNT(*) AS n, GROUP_CONCAT(DISTINCT model) AS models FROM requests WHERE client=? AND ts>?",
+                    (client, since),
+                )
+            res["requests_24h"] = cnt["n"]
+            res["protected"] = is_protected(svc, self.config(c).get("protected") or [])
+            res["manageable"] = bool(svc.get("unit") or svc.get("catalog") or adopt_stack(svc)) and not res["protected"]
+            res["catalog"] = svc.get("catalog")
+            ct = catalog_text(svc)
+            res["purpose"] = bilingual(svc.get("purpose"), ct.get("purpose")) or auto_purpose(svc)
+            if ct.get("name") and svc.get("name") == ct["name"].get("en"):
+                res["label"] = ct["name"]  # shown in the UI language; "name" stays the stable key
+            res["plugin"] = svc.get("catalog") or plugin_for(svc)
+            res["used_by_manual"] = svc.get("used_by") or ""
+            res["used_by"] = [u for u in (svc.get("used_by") or "").split(",") if u.strip()]
+            res["client"] = svc.get("client") or ""
+            res["models"] = [m for m in (cnt["models"] or "").split(",") if m]
 
     def _add(self, body: AddIn, user: User, c: Context) -> dict:
         stored = c.db.get_setting("plugin.services", {}) or {}

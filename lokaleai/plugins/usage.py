@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import secrets
 import shlex
+import sqlite3
 import time
 
 import httpx
@@ -30,6 +32,8 @@ GIN_RE = re.compile(
 NOISE_PATHS = {"/api/ps", "/api/tags", "/api/version", "/", "/api/show"}
 DUR_RE = re.compile(r"([\d.]+)(h|ms|µs|us|ns|m|s)")
 _UNIT_MS = {"h": 3600000, "m": 60000, "s": 1000, "ms": 1, "µs": 0.001, "us": 0.001, "ns": 0.000001}
+
+log = logging.getLogger("lokaleai.usage")
 
 
 def parse_duration_ms(text: str) -> float:
@@ -47,7 +51,7 @@ def parse_gin(line: str) -> dict | None:
 
 def client_name(clients: dict, ip: str, header: str | None = None) -> str:
     """Name from the configured client list. X-Client-Name is only used when it is one of those names,
-    so a client cannot book its usage on another name or invent new ones."""
+    so a client cannot invent new ones. It is a label, not proof: a client can still use another configured name."""
     names = clients or {}
     if header:
         h = "".join(ch for ch in header if ch.isprintable()).strip()[:64]
@@ -98,22 +102,20 @@ def _extract_tokens_json(tail: str) -> tuple[int | None, int | None]:
     return None, None
 
 
+FIELDS = ("ts", "client", "source", "model", "endpoint", "status", "duration_ms", "prompt_tokens", "completion_tokens")
+
+
+def record_many(c: Context, rows: list[dict]) -> None:
+    """Store requests in one transaction (one disk write for a whole round of log lines)."""
+    if rows:
+        c.db.executemany(
+            f"INSERT INTO requests({','.join(FIELDS)}) VALUES({','.join('?' * len(FIELDS))})",
+            [tuple(row.get(f) for f in FIELDS) for row in rows],
+        )
+
+
 def record(c: Context, **row) -> None:
-    c.db.execute(
-        "INSERT INTO requests(ts,client,source,model,endpoint,status,duration_ms,prompt_tokens,completion_tokens) "
-        "VALUES(?,?,?,?,?,?,?,?,?)",
-        (
-            row["ts"],
-            row["client"],
-            row["source"],
-            row.get("model"),
-            row.get("endpoint"),
-            row.get("status"),
-            row.get("duration_ms"),
-            row.get("prompt_tokens"),
-            row.get("completion_tokens"),
-        ),
-    )
+    record_many(c, [row])
 
 
 HOP_HEADERS = {"host", "content-length", "connection", "transfer-encoding", "keep-alive", "x-client-name", "x-lai-proxy-key"}
@@ -211,18 +213,21 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
                 await res.aclose()
                 if track:
                     p, cpl = extract_tokens(bytes(tail).decode(errors="replace"))
-                    record(
-                        c,
-                        ts=start,
-                        client=name,
-                        source="proxy",
-                        model=model,
-                        endpoint="/" + path,
-                        status=res.status_code,
-                        duration_ms=round((time.time() - start) * 1000, 1),
-                        prompt_tokens=p,
-                        completion_tokens=cpl,
-                    )
+                    row = {
+                        "ts": start,
+                        "client": name,
+                        "source": "proxy",
+                        "model": model,
+                        "endpoint": "/" + path,
+                        "status": res.status_code,
+                        "duration_ms": round((time.time() - start) * 1000, 1),
+                        "prompt_tokens": p,
+                        "completion_tokens": cpl,
+                    }
+                    try:  # in a worker thread; shielded, so a client that hangs up is still counted
+                        await asyncio.shield(asyncio.to_thread(record_many, c, [row]))
+                    except sqlite3.Error as exc:
+                        log.warning("request not counted: %s", exc)
 
         out_headers = {k: v for k, v in res.headers.items() if k.lower() not in HOP_HEADERS}
         if request.method == "HEAD":
@@ -303,7 +308,8 @@ class UsagePlugin(Plugin):
         cfg = self.config(c)
         if not cfg.get("read_log"):
             return
-        since = c.db.get_setting("usage.log_since", time.time() - 3600)
+        stored = c.db.get_setting("usage.log_since")
+        since = time.time() - 3600 if stored is None else stored
         try:
             proc = await asyncio.create_subprocess_exec(
                 *shlex.split(c.settings.ollama_log_cmd),
@@ -316,7 +322,7 @@ class UsagePlugin(Plugin):
         except Exception:  # noqa: BLE001
             return
         seen = set(c.state.get("usage_seen", []))
-        new_seen, newest = [], since
+        new_seen, newest, rows = [], since, []
         for line in out.decode(errors="replace").splitlines():
             ev = parse_gin(line)
             if not ev or ev["ts"] < since:
@@ -330,17 +336,20 @@ class UsagePlugin(Plugin):
                 continue
             if c.settings.proxy_enabled and ev["ip"] in {"127.0.0.1", "::1"}:
                 continue  # counted by the proxy already
-            record(
-                c,
-                ts=ev["ts"],
-                client=client_name(cfg.get("clients") or {}, ev["ip"]),
-                source="log",
-                endpoint=ev["path"],
-                status=ev["status"],
-                duration_ms=ev["duration_ms"],
+            rows.append(
+                {
+                    "ts": ev["ts"],
+                    "client": client_name(cfg.get("clients") or {}, ev["ip"]),
+                    "source": "log",
+                    "endpoint": ev["path"],
+                    "status": ev["status"],
+                    "duration_ms": ev["duration_ms"],
+                }
             )
+        await asyncio.to_thread(record_many, c, rows)
         c.state["usage_seen"] = new_seen[-2000:]
-        c.db.set_setting("usage.log_since", newest)
+        if newest != stored:
+            await asyncio.to_thread(c.db.set_setting, "usage.log_since", newest)
 
     def router(self) -> APIRouter:
         r = APIRouter(tags=["usage"])
@@ -348,7 +357,7 @@ class UsagePlugin(Plugin):
         @r.get("/summary")
         def summary(hours: Hours = 24, _: User = Depends(current_user), c: Context = Depends(ctx)):
             since = time.time() - hours * 3600
-            rows = c.db.all(
+            rows = c.db.report(
                 "SELECT client, COUNT(*) AS requests, SUM(prompt_tokens) AS tin, SUM(completion_tokens) AS tout, "
                 "AVG(duration_ms) AS avg_ms, SUM(duration_ms) AS total_ms, GROUP_CONCAT(DISTINCT model) AS models, "
                 "GROUP_CONCAT(DISTINCT source) AS sources FROM requests WHERE ts>? GROUP BY client ORDER BY requests DESC",
@@ -376,7 +385,7 @@ class UsagePlugin(Plugin):
             now = time.time()
             since = now - hours * 3600
             step = max(hours * 3600 / max(min(buckets, 500), 1), 60)
-            rows = c.db.all(
+            rows = c.db.report(
                 "SELECT client, CAST((ts-?)/? AS INTEGER) AS b, COUNT(*) AS n, "
                 "SUM(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)) AS tok "
                 "FROM requests WHERE ts>? GROUP BY client,b ORDER BY b",

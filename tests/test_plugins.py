@@ -350,7 +350,7 @@ def test_detect_unit_matching_and_probes():
     assert not unit_matches("ollama.service", ["llama-server", "llamacpp"])
     assert unit_matches("comfyui.service", ["comfyui"])
     # A port that does not answer on the known path is reported as an unknown port, not as vLLM.
-    found = suggest({8000}, ["ollama.service"], [], ["127.0.0.1", "192.168.1.5"], 8095, probes={8000: False})
+    found = suggest({8000}, ["ollama.service"], [], ["127.0.0.1", "192.168.1.5"], {8095}, probes={8000: False})
     names = [f["name"] for f in found]
     assert "vLLM / OpenAI-compatible" not in names and "Port 8000" in names and "llama.cpp server" not in names
     assert "127.0.0.1" not in names and "192.168.1.5" not in names

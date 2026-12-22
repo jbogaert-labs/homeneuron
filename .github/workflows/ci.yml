@@ -12,8 +12,8 @@ jobs:
       matrix:
         python: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: ${{ matrix.python }}
           allow-prereleases: true
@@ -23,11 +23,11 @@ jobs:
   ui-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.13"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4
         with:
           node-version: "22"
       - run: pip install -e '.[dev]'
@@ -36,8 +36,8 @@ jobs:
   bundle:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: "3.13"
       - run: bash deploy/build-bundle.sh
@@ -57,25 +57,48 @@ jobs:
           cd dist/lokale-ai-*/
           sudo ./deploy/install.sh --no-firewall --set LAI_RETENTION_DAYS=7 --set LAI_OLLAMA_URL=http://127.0.0.1:11434
           curl -fsS http://127.0.0.1:8095/healthz
+          sudo curl -fsS --cacert /etc/lokale-ai/tls/cert.pem https://127.0.0.1:8096/healthz
+          test ! -e /etc/systemd/system/lokale-ai.service.d/10-container.conf
           systemctl is-active lokale-ai lokale-ai-helper
           sudo grep -q '^LAI_RETENTION_DAYS=7$' /etc/lokale-ai.env
           sudo test -f /root/lokale-ai-admin.txt
           sudo /opt/lokale-ai/current/venv/bin/python -m lokaleai.helper --check | grep -q '"ok": true'
           sudo ./deploy/install.sh --no-firewall --managed-by clusterforge --lang nl
           sudo grep -q '^LAI_MANAGED_BY=clusterforge$' /etc/lokale-ai.env
-          sudo /opt/lokale-ai/current/deploy/install.sh --terug
+          sudo /opt/lokale-ai/current/deploy/install.sh --rollback
           curl -fsS http://127.0.0.1:8095/healthz
-          sudo /opt/lokale-ai/current/deploy/install.sh --verwijder --purge
+          sudo /opt/lokale-ai/current/deploy/install.sh --uninstall --purge
           ! systemctl is-active lokale-ai
           test ! -e /opt/lokale-ai && sudo test ! -e /etc/lokale-ai.env
-      - uses: actions/upload-artifact@v4
+      - name: Update from an earlier release, and back
+        env:
+          OLD: "0.5.0"
+        run: |
+          set -ex
+          new=$(python3 -c "import lokaleai; print(lokaleai.__version__)")
+          mkdir /tmp/old && cd /tmp/old
+          file="lokale-ai-bundle-$OLD.tar.gz"
+          curl -fsSLO "https://github.com/$GITHUB_REPOSITORY/releases/download/v$OLD/$file"
+          curl -fsSLO "https://github.com/$GITHUB_REPOSITORY/releases/download/v$OLD/$file.sha256"
+          sha256sum -c "$file.sha256"
+          tar xzf "$file"
+          sudo "./lokale-ai-$OLD/deploy/install.sh" --no-firewall
+          curl -fsS http://127.0.0.1:8095/healthz | grep -qF "\"$OLD\""
+          sudo cp /etc/lokale-ai/protected /tmp/protected.before
+          cd "$GITHUB_WORKSPACE/dist/lokale-ai-$new"
+          sudo ./deploy/install.sh --no-firewall
+          curl -fsS http://127.0.0.1:8095/healthz | grep -qF "\"$new\""
+          sudo cmp /etc/lokale-ai/protected /tmp/protected.before
+          sudo ./deploy/install.sh --rollback
+          curl -fsS http://127.0.0.1:8095/healthz | grep -qF "\"$OLD\""
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
         with:
           name: bundle
           path: dist/lokale-ai-bundle-*
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - run: docker build -t lokale-ai:ci .
       - run: |
           docker run -d --name lai -p 8095:8095 lokale-ai:ci

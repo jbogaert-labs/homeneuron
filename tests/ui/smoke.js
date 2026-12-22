@@ -16,22 +16,19 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   await p.fill('input[name=u]', 'admin');
   await p.fill('input[name=p]', 'een-lang-wachtwoord');
   await p.click('button.primary');
-  // The installer's password must be replaced first: the app opens the account page by itself.
+  // The installer's password must be replaced first, then two-factor authentication: one screen each.
   await p.waitForSelector('#pw');
-  await p.fill('#pw input[name=c]', 'een-lang-wachtwoord');
+  if (await p.$('#pw input[name=p]')) errs.push('asks for the password that was just typed');
+  if (await p.$('#nav a')) errs.push('menu shown before the first steps are done');
   await p.fill('#pw input[name=n]', 'een-nieuw-wachtwoord');
   await p.fill('#pw input[name=n2]', 'een-nieuw-wachtwoord');
   await p.click('#pw button');
-  await p.waitForTimeout(800);
-  await p.goto(BASE + '/#/account');
-  await p.waitForSelector('#totp input[name=p]');
-  await p.fill('#totp input[name=p]', 'een-nieuw-wachtwoord');
-  await p.click('#totp button');
-  await p.waitForSelector('#totp code');
-  const secret = (await p.textContent('#totp code')).trim();
-  await p.fill('#totp input[name=c]', totp(secret));
-  await p.click('#totp button.primary');
-  await p.waitForTimeout(800);
+  await p.waitForSelector('.qr path');
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/first-mfa.png`, fullPage: true });
+  const secret = (await p.textContent('code.secret')).trim();
+  await p.fill('#step input[name=c]', totp(secret));
+  await p.click('#step button.primary');
+  await p.waitForSelector('#ov .card');
   await p.evaluate(async (ollama) => {
     const h = { 'X-LAI': '1', 'Content-Type': 'application/json' };
     const post = (u, b) => fetch(u, { method: 'POST', headers: h, body: JSON.stringify(b) });
@@ -47,6 +44,27 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
     if (!text || text.trim().length < 10) errs.push(`empty page ${name}`);
     if (SHOTS) await p.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
   }
+  // The same pages on a phone: nothing wider than the screen, no small targets, and a menu that opens.
+  await p.setViewportSize({ width: 390, height: 844 });
+  for (const [name, hash] of pages) {
+    await p.goto(BASE + '/' + hash);
+    await p.waitForTimeout(700);
+    const bad = await p.evaluate(() => {
+      const out = [];
+      if (document.documentElement.scrollWidth > innerWidth) out.push(`page is ${document.documentElement.scrollWidth} px wide`);
+      const seen = (e) => e.offsetParent && e.getBoundingClientRect().width;
+      document.querySelectorAll('input:not([type=checkbox]), select, textarea').forEach((e) => { if (seen(e) && parseFloat(getComputedStyle(e).fontSize) < 16) out.push(`small field ${e.name}`); });
+      document.querySelectorAll('button').forEach((e) => { if (seen(e) && e.getBoundingClientRect().height < 40) out.push(`small button ${e.textContent}`); });
+      document.querySelectorAll('input, select, textarea').forEach((e) => { if (seen(e) && !e.labels?.length && !e.ariaLabel) out.push(`no label ${e.name || e.outerHTML.slice(0, 60)}`); });
+      document.querySelectorAll('.card').forEach((e) => { if (e.scrollWidth > e.clientWidth + 1) out.push(`card scrolls sideways: ${e.textContent.trim().slice(0, 30)}`); });
+      return out;
+    });
+    bad.forEach((x) => errs.push(`phone, ${name}: ${x}`));
+    if (SHOTS) await p.screenshot({ path: `${SHOTS}/phone-${name}.png`, fullPage: true });
+  }
+  await p.click('#menu');
+  if (!(await p.isVisible('#nav a'))) errs.push('menu does not open on a phone');
+  await p.setViewportSize({ width: 1360, height: 900 });
   await p.goto(BASE + '/#/p/ollama');
   await p.waitForSelector('[data-unload]');
   const target = await p.getAttribute('[data-unload]', 'data-unload');

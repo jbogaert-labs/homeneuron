@@ -20,7 +20,7 @@ from ..helper import call as helper_call
 from ..helper import failure_text, value_ok
 from . import Plugin
 from .detect import listening_ports
-from .services import unit_active
+from .services import plugin_for, units_active
 
 CATALOG_DIR = Path(__file__).resolve().parent.parent / "catalog"
 
@@ -80,12 +80,32 @@ def load_catalog(base: Path = CATALOG_DIR) -> dict[str, dict]:
     return out
 
 
-async def presence(m: dict, ports: set[int]) -> dict:
+def shown(m: dict, installed: bool, present: dict | None, services: list[dict]) -> bool:
+    """Leave out what cannot be installed from here (an app with its own installer, an image that is not public)
+    unless it is on this machine."""
+    if m.get("kind") != "adopt" and not m.get("hidden"):
+        return True
+    if installed:
+        return True
+    if not (present and present["running"]):
+        return False
+    # Found by port only: that can be any program, so the Services list has to know it under this name too.
+    names = {str(n).lower() for n in (m.get("name") or {}).values()}
+    return any(v == "active" for v in present["units"].values()) or any(
+        plugin_for(s) == m["id"] and (s.get("name") or "").lower() in names for s in services
+    )
+
+
+async def presence(m: dict, ports: set[int], states: dict[str, str] | None = None) -> dict:
     """Is this catalog entry already on the machine (installed some other way)? By unit or port."""
     det = m.get("detect") or {}
-    units = {u: await unit_active(u) for u in det.get("units") or []}
+    if states is None:
+        states = await units_active(set(det.get("units") or []))
+    units = {u: states.get(u, "unknown") for u in det.get("units") or []}
     port_hits = [p for p in det.get("ports") or [] if p in ports]
     running = any(v == "active" for v in units.values()) or bool(port_hits)
+    if m.get("kind") == "adopt" and units:
+        running = any(v == "active" for v in units.values())  # a port alone can be anyone's
     return {"running": running, "units": units, "ports": port_hits}
 
 
@@ -143,6 +163,14 @@ class CatalogPlugin(Plugin):
             "recovered": "found back on disk",
             "busy": "Working…",
             "helper_missing": "The root helper is not running, so nothing can be installed. It comes with the installer.",
+            "helper_docker": (
+                "Lokale AI runs in a container and cannot install programs on the host. "
+                "Install Ollama on the host (ollama.com/download) and set LAI_OLLAMA_URL to its address."
+            ),
+            "cannot_here": "Not possible here: see the message above.",
+            "install_confirm": "Install {name} on this machine? The installation runs as root{size}.",
+            "install_size": " and downloads about {n} GB",
+            "starting": "Starting…",
             "gpu": "GPU",
             "cpu": "CPU",
             "port": "Port",
@@ -179,6 +207,14 @@ class CatalogPlugin(Plugin):
             "recovered": "teruggevonden op schijf",
             "busy": "Bezig…",
             "helper_missing": "De root-helper draait niet, dus installeren kan niet. Hij komt mee met de installer.",
+            "helper_docker": (
+                "Lokale AI draait in een container en kan geen programma's op de host installeren. "
+                "Installeer Ollama op de host (ollama.com/download) en zet LAI_OLLAMA_URL op dat adres."
+            ),
+            "cannot_here": "Kan hier niet: zie de melding hierboven.",
+            "install_confirm": "{name} op deze machine installeren? De installatie draait als root{size}.",
+            "install_size": " en downloadt ongeveer {n} GB",
+            "starting": "Starten…",
             "gpu": "GPU",
             "cpu": "CPU",
             "port": "Poort",
@@ -203,13 +239,28 @@ class CatalogPlugin(Plugin):
                 await self._reconcile(c, jobs)
             items = []
             ports = listening_ports()
-            for cid, m in load_catalog().items():
+            catalog = load_catalog()
+            states = await units_active({u for m in catalog.values() for u in (m.get("detect") or {}).get("units") or []})
+            services = [s for s in (c.db.get_setting("plugin.services", {}) or {}).get("services") or [] if isinstance(s, dict)]
+            progress = await self._progress(c, jobs) if ping.get("ok") else {}
+            # Ollama first (everything else needs it), then what can be installed, then apps with their own installer.
+            order = sorted(catalog.items(), key=lambda x: (x[0] != "ollama", x[1].get("kind") == "adopt"))
+            for cid, m in order:
                 kind = m.get("kind", "compose")
-                present = await presence(m, ports) if m.get("detect") else None
-                job = dict(jobs[cid]) if cid in jobs else None
+                present = await presence(m, ports, states) if m.get("detect") else None
+                if not shown(m, cid in self._installed(c), present, services):
+                    continue
+                job = {**jobs[cid], "progress": progress.get(cid)} if cid in jobs else None
                 installed = self._installed(c)  # read after the job state, so "done" always comes with its result
                 items.append({**m, "kind": kind, "installed": installed.get(cid), "job": job, "present": present})
             return {"helper": bool(ping.get("ok")), "items": items}
+
+        @r.get("/progress")
+        async def progress(_: User = Depends(require_admin), c: Context = Depends(ctx)):
+            """Only the running jobs, for the progress bar."""
+            jobs = c.state.get("catalog_jobs", {})
+            state = await self._progress(c, jobs)
+            return {i: {"status": j["status"], "progress": state.get(i)} for i, j in jobs.items()}
 
         @r.post("/install")
         async def install(body: InstallIn, user: User = Depends(require_admin), c: Context = Depends(ctx)):
@@ -303,6 +354,14 @@ class CatalogPlugin(Plugin):
             return {"ok": True}
 
         return r
+
+    async def _progress(self, c: Context, jobs: dict) -> dict[str, dict]:
+        """{id: {pct, line}} for the jobs that run now, from the root helper that runs them."""
+        ids = [i for i, j in jobs.items() if j.get("status") == "running"]
+        if not ids:
+            return {}
+        res = await helper_call(c.settings.helper_socket, {"op": "progress"}, timeout=5)
+        return {i: p for i, p in (res.get("jobs") or {}).items() if i in ids}
 
     async def _install(self, c: Context, m: dict, env: dict) -> None:
         job = c.state["catalog_jobs"][m["id"]]

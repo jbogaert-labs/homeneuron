@@ -74,6 +74,7 @@ CATALOG: list[dict] = [
         "name": "Pentest orchestrator",
         "port": 8090,
         "path": "/",
+        "text": "pentest",
         "units": ["orchestrator"],
         "purpose": {
             "en": "Pentest scheduler and dashboard (uses Ollama for analysis)",
@@ -144,7 +145,7 @@ def suggest(
     units: list[str],
     gpu_owners: list[str],
     clients: list[str],
-    own_port: int,
+    own_ports: set[int],
     probes: dict[int, bool] | None = None,
 ) -> list[dict]:
     """probes: port -> True if the known health path answered 2xx. Without probes, a port hit is trusted."""
@@ -167,13 +168,13 @@ def suggest(
             used_units.add(unit)
         out.append(svc)
     for u in units:
-        if u not in used_units and AI_UNIT_RE.search(u) and u != "lokale-ai.service":
+        if u not in used_units and AI_UNIT_RE.search(u) and not u.startswith("lokale-ai"):
             out.append({"name": u.removesuffix(".service"), "url": "", "unit": u, "client": "", "source": [f"systemd {u}"]})
     for owner in gpu_owners:
         if owner and not any(owner in (s["unit"], s["name"]) for s in out):
             out.append({"name": owner, "url": "", "unit": owner if owner.endswith(".service") else "", "client": "",
                         "source": ["GPU"]})  # fmt: skip
-    for p in sorted(ports - used_ports - SKIP_PORTS - {own_port}):
+    for p in sorted(ports - used_ports - SKIP_PORTS - own_ports):
         if 1024 <= p < 32768:
             out.append({"name": f"Port {p}", "url": f"http://127.0.0.1:{p}/", "unit": "", "client": "",
                         "source": [f"port {p}"], "unknown": True})  # fmt: skip

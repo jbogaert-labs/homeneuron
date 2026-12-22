@@ -17,14 +17,16 @@
 
 Needs Debian 12/13 or Ubuntu 24.04+ with systemd and `python3` >= 3.11 (the installer adds
 `python3-venv` and `curl` with apt when they are missing). Ollama runs on the same machine: install it
-yourself, add `--with-ollama`, or install it later under Plugins. One line, with internet:
+yourself, add `--with-ollama`, or install it later under Plugins. In a Proxmox LXC: use an unprivileged container with
+nesting and keyctl enabled. One line, with internet:
 
 ```bash
 curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
 It downloads the latest release, checks the checksum and runs the installer (options such as
-`--port 8095` or `--version 0.2.2` go after `sudo bash -s --`).
+`--port 8095` or `--version 0.6.0` go after `sudo bash -s --`). Logged in as root on a system without `sudo` or
+`curl`: run `apt install curl` first and leave out `sudo`.
 
 ### Offline bundle
 
@@ -37,13 +39,13 @@ sudo ./deploy/install.sh            # add --port 8095 to change the port
 ```
 
 The bundle contains all Python wheels, so no internet access is needed on the box. The first admin
-password is written to `/root/lokale-ai-admin.txt`. Log in, set up MFA under Account, change the
-password. A new install asks for the admin name (`--admin-user NAME` sets it without asking; without a terminal it is `admin`). Settings live in `/etc/lokale-ai.env` (see [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
+password is written to `/root/lokale-ai-admin.txt`; the last lines of the installer show the address to open and
+how to read it. After the first login you choose your own password, then scan a QR code to set up two-factor
+authentication. Delete the file after that. A new install asks for the admin name (`--admin-user NAME` sets it without asking; without a terminal it is `admin`). Settings live in `/etc/lokale-ai.env` (see [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
 
-Roll back to the previous version (database included): `sudo /opt/lokale-ai/current/deploy/install.sh --terug`.
-Remove: `sudo /opt/lokale-ai/current/deploy/install.sh --verwijder` (data kept; add `--purge` to delete it).
+Roll back to the previous version (database included): `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`.
 
-The installer speaks English or Dutch: it follows `LAI_LANG` or the system locale (`nl_*` gives Dutch), and `--lang en|nl` (alias `--taal`) picks one, also for the one-line install (`sudo bash -s -- --lang nl`).
+The installer speaks English or Dutch: it follows `LAI_LANG` or the system locale (`nl_*` gives Dutch), and `--lang en|nl` picks one, also for the one-line install (`sudo bash -s -- --lang nl`).
 Settings without editing the file: `--set LAI_PUBLIC_URL=https://...` (repeatable).
 
 Managed by ClusterForge: see [docs/clusterforge.md](clusterforge.md) ([Nederlands](clusterforge.nl.md)).
@@ -51,9 +53,36 @@ Managed by ClusterForge: see [docs/clusterforge.md](clusterforge.md) ([Nederland
 ### Docker
 
 ```bash
-docker run -d --name lokale-ai --network host --gpus all -v lokale-ai:/data \
-  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v<version>
+docker run -d --name lokale-ai --restart unless-stopped --network host -v lokale-ai:/data \
+  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.6.0
 ```
+
+Or use [`docker-compose.yml`](https://github.com/jbogaert-labs/lokale-ai/blob/main/docker-compose.yml). For the GPU
+view on a machine with an NVIDIA card and the NVIDIA Container Toolkit, add `--gpus all` (in the Compose file:
+uncomment the GPU block). Everything else works without it. The container cannot install other services: run
+Ollama on the host or in its own container, and set `LAI_OLLAMA_URL` when it is not at `http://127.0.0.1:11434`.
+
+## Uninstall
+
+```bash
+sudo /opt/lokale-ai/current/deploy/install.sh --uninstall          # keeps the data and the settings
+sudo /opt/lokale-ai/current/deploy/install.sh --uninstall --purge  # deletes them too
+```
+
+Services that you installed on the Plugins page keep running; remove those there first if you no longer need them.
+Docker: `docker rm -f lokale-ai`, and `docker volume rm lokale-ai` to delete the data.
+
+## Troubleshooting
+
+| Problem | What to do |
+|---|---|
+| The page does not open | `systemctl status lokale-ai` shows whether it runs, `journalctl -u lokale-ai -n 50` why not |
+| "Port 8095 is in use" | See what uses it with `ss -ltnp`, or install with `--port 8195` |
+| It works on the server, not from another computer | A firewall. With ufw active the installer opens the port for private networks; `--allow-from 192.168.1.0/24` sets who may reach it. Open TCP 8095 (and 8096) yourself in any other firewall |
+| Ollama is not reachable | `systemctl status ollama`. Does it run elsewhere? Set `LAI_OLLAMA_URL` in `/etc/lokale-ai.env` and run `systemctl restart lokale-ai` |
+| No GPU data | `nvidia-smi` must work on the server itself; in an LXC the NVIDIA devices have to be passed through |
+| "The disk is full" | Remove models you do not use, or free up space elsewhere. `/healthz` reports `"disk": "full"` until there is room again |
+| Cannot log in, lost the authenticator | See [Lost MFA or password](#lost-mfa-or-password) |
 
 ## Metering proxy
 
@@ -76,7 +105,8 @@ Admin > Updates shows the current and the newest version with its release notes,
 click: the database is backed up first and the previous version comes back automatically if the new one
 does not start. The update log is shown live. Managed by ClusterForge (`--managed-by clusterforge`): the
 button is locked; update through ClusterForge (see [ClusterForge role](clusterforge.md)). In Docker:
-`docker compose pull && docker compose up -d`.
+`docker compose pull && docker compose up -d`. Started with `docker run`? Pull the new image, `docker rm -f
+lokale-ai` (the data stays in the volume) and run the same command with the new version.
 
 ## Crash log
 
@@ -107,6 +137,8 @@ on the network can claim the admin account first.
 | Variable | Default | What it does |
 |---|---|---|
 | `LAI_HOST` / `LAI_PORT` | `0.0.0.0` / `8095` | Web interface address and port |
+| `LAI_TLS_PORT` | set by the installer (`LAI_PORT` + 1) | Direct HTTPS address next to `LAI_PORT`; `0` = off |
+| `LAI_TLS_CERT` / `LAI_TLS_KEY` | `/etc/lokale-ai/tls/cert.pem` / `key.pem` | Your own certificate for that address (readable for the `lokaleai` group) |
 | `LAI_DATA_DIR` | `/var/lib/lokale-ai` | Database (backups: `/var/lib/lokale-ai-backups`, update log: `/var/lib/lokale-ai-update`) |
 | `LAI_OLLAMA_URL` | `http://127.0.0.1:11434` | The Ollama to manage |
 | `LAI_OLLAMA_MODELS_DIR` | auto | Model folder, for the free-disk check |
@@ -120,24 +152,35 @@ on the network can claim the admin account first.
 | `LAI_SESSION_HOURS` | `12` | Login session length |
 | `LAI_SECURE_COOKIES` | on when `LAI_PUBLIC_URL` is https | Cookies only over HTTPS |
 | `LAI_HSTS` | `0` | HSTS header from the app itself |
-| `LAI_PUBLIC_URL` | empty | Public address (needed for SSO behind a proxy) |
-| `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies whose `X-Forwarded-For` is trusted. Set it to your proxy's address, or every user shares the proxy's address for the login limits. `*` is ignored |
-| `LAI_SECRET_KEY` | made by the installer | Seals the MFA seeds in the database; keep it with the settings |
+| `LAI_PUBLIC_URL` | empty | Public address (required for SSO) |
+| `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies whose `X-Forwarded-For` is trusted. Set it to your proxy's address, or every user shares the proxy's address for the login limits. `*` and very wide networks are ignored |
+| `LAI_SECRET_KEY` | made by the installer | Seals the MFA seeds in the database; keep it with the settings. Empty: a key file `secret.key` in the data directory. To change it: put the old value in `LAI_SECRET_KEY_OLD`, restart once, remove that line |
 | `LAI_OIDC_TRUST_MFA` | `0` | `1` = an SSO login skips this app's own MFA (only if the identity provider enforces MFA) |
 | `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | empty / `SSO` | Optional SSO |
 | `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Release source; `off` = no update check |
 | `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Where "Report on GitHub" opens an issue |
 | `LAI_MANAGED_BY` | empty (`docker` in the image) | `clusterforge` / `docker`: no self-update |
-| `LAI_SPONSOR_URL` / `LAI_BMC_URL` | the project's pages | Sponsor buttons (empty = hidden) |
+| `LAI_SPONSOR_URL` / `LAI_BMC_URL` | the project's pages | Sponsor buttons (`off` = hidden) |
 | `LAI_ALLOW_EXTERNAL_PLUGINS` | `0` | Allow installing plugin zips |
 | `LAI_ADMIN_USER` / `LAI_ADMIN_PASSWORD` | empty | First admin when there are no users yet |
 | `LAI_HELPER_SOCKET` | `/run/lokale-ai-helper/helper.sock` | Root helper socket |
+
+### When the reverse proxy is down
+
+With an https `LAI_PUBLIC_URL` the session cookie needs HTTPS, so logging in at `http://<host>:8095` cannot
+work. Use one of these:
+
+- `https://<host>:8096`: the direct HTTPS address. It has a certificate made by the installer, so the browser
+  warns once. The installer renews it during an update when it runs out within 90 days.
+- An SSH tunnel: `ssh -L 8095:127.0.0.1:8095 <host>`, then open `http://localhost:8095`.
+
+### Which services the app may control
 
 The root helper only starts, stops and restarts the units listed one per line in
 `/etc/lokale-ai/units.allow` (root-owned, written once by the installer from the services the app already
 managed), plus the units of the shipped catalog such as `ollama.service`. System units (network, SSH,
 firewall, VPN, storage, …) are always refused, and so is any unit whose name contains a word from
-`/etc/lokale-ai/protected` (default: pentest, orchestrator, aiverslag). To manage a new service from the
+`/etc/lokale-ai/protected` (empty on a new install; one word per line). To manage a new service from the
 web app, add its unit to `units.allow` as root.
 
 ## Plugins
