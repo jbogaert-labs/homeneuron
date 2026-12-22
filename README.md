@@ -15,13 +15,12 @@
   <!-- Activated after the security test round:
   <a href="https://scorecard.dev/viewer/?uri=github.com/jbogaert-labs/lokale-ai"><img src="https://api.scorecard.dev/projects/github.com/jbogaert-labs/lokale-ai/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/jbogaert-labs/lokale-ai/actions/workflows/codeql.yml"><img src="https://github.com/jbogaert-labs/lokale-ai/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
-  <a href="https://www.bestpractices.dev/projects/PROJECT_ID"><img src="https://www.bestpractices.dev/projects/PROJECT_ID/badge" alt="OpenSSF Best Practices"></a>
   -->
 </p>
 
 <p align="center">
   <a href="https://docs.jbogaert.be/lokale-ai/"><b>📖 Documentation</b></a> ·
-  <a href="https://github.com/orgs/jbogaert-labs/discussions">💬 Questions & ideas</a> ·
+  <a href="https://github.com/jbogaert-labs/lokale-ai/issues">💬 Questions & ideas</a> ·
   <a href="https://github.com/sponsors/Jonasz1996">💖 Sponsor</a> ·
   <a href="https://buymeacoffee.com/jbogaertlabs">☕ Buy me a coffee</a>
 </p>

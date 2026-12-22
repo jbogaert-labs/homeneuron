@@ -15,13 +15,12 @@
   <!-- Activated after the security test round:
   <a href="https://scorecard.dev/viewer/?uri=github.com/jbogaert-labs/lokale-ai"><img src="https://api.scorecard.dev/projects/github.com/jbogaert-labs/lokale-ai/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/jbogaert-labs/lokale-ai/actions/workflows/codeql.yml"><img src="https://github.com/jbogaert-labs/lokale-ai/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
-  <a href="https://www.bestpractices.dev/projects/PROJECT_ID"><img src="https://www.bestpractices.dev/projects/PROJECT_ID/badge" alt="OpenSSF Best Practices"></a>
   -->
 </p>
 
 <p align="center">
-  <a href="https://docs.jbogaert.be/lokale-ai/nl/"><b>📖 Documentatie</b></a> ·
-  <a href="https://github.com/orgs/jbogaert-labs/discussions">💬 Vragen & ideeën</a> ·
+  <a href="https://docs.jbogaert.be/lokale-ai/index.nl/"><b>📖 Documentatie</b></a> ·
+  <a href="https://github.com/jbogaert-labs/lokale-ai/issues">💬 Vragen & ideeën</a> ·
   <a href="https://github.com/sponsors/Jonasz1996">💖 Sponsor</a> ·
   <a href="https://buymeacoffee.com/jbogaertlabs">☕ Trakteer me op een koffie</a>
 </p>
@@ -95,7 +94,7 @@ Ter vergelijking: `qwen3:0.6b` ≈ 0,5 GB, een 8B-model ≈ 5-6 GB.
 
 ## Documentatie
 
-[Documentatiesite](https://docs.jbogaert.be/lokale-ai/nl/) ·
+[Documentatiesite](https://docs.jbogaert.be/lokale-ai/index.nl/) ·
 [Installatie en beheer](docs/install.nl.md) ·
 [Een plugin schrijven](docs/plugins.nl.md) ·
 [ClusterForge-rol](docs/clusterforge.nl.md) ·
