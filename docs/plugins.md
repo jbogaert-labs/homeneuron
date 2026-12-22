@@ -49,6 +49,10 @@ export default {
 `c` offers `api`, `t` (plugin strings, falls back to the shell), `esc`, `fmt`, `chart`, `rangePicker`,
 `every` (timers cleared on navigation), `confirmTyped`, `toast` and `isAdmin`.
 
+Types of a setting: `text`, `textarea`, `number`, `bool` and `json`. A `json` setting can name its `shape`; other values are
+then refused when saved: `map` (`{"text": "text"}`), `strings` (`["text"]`), `objects` (`[{...}]`) or `named` (`objects`
+that each have a `name`).
+
 Package `manifest.json` (`{"id": "hello", "version": "1.0.0"}`), `plugin.py` and `ui.js` in a zip
 and install it under Admin > Plugins (needs `LAI_ALLOW_EXTERNAL_PLUGINS=1`, admin with MFA, and a
 restart). External plugins run with the same rights as the app: only install code you trust.

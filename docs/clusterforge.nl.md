@@ -27,7 +27,7 @@ GitHub-release van `jbogaert-labs/lokale-ai` (publieke repo), tag `v<versie>`:
   (broncode + wheels voor Python 3.11-3.14 op x86_64 en aarch64)
 * Container-image `ghcr.io/jbogaert-labs/lokale-ai:v<versie>` (zonder root-helper/catalogus in een container)
 
-De rol pint een versie (spec-parameter `version`, bv. `0.4.0`), nooit `latest`.
+De rol pint een versie (spec-parameter `version`, bv. `0.7.0`), nooit `latest`.
 
 ## Spec-parameters (voorstel)
 
@@ -52,7 +52,7 @@ interface, de API of het auditlog.
 ## Installeren en bijwerken (zelfde commando)
 
 ```bash
-V=0.4.0
+V=0.7.0
 cd /tmp && curl -fsSLO https://github.com/jbogaert-labs/lokale-ai/releases/download/v$V/lokale-ai-bundle-$V.tar.gz \
   && curl -fsSLO https://github.com/jbogaert-labs/lokale-ai/releases/download/v$V/lokale-ai-bundle-$V.tar.gz.sha256 \
   && sha256sum -c lokale-ai-bundle-$V.tar.gz.sha256 && tar xzf lokale-ai-bundle-$V.tar.gz
@@ -69,7 +69,8 @@ Wat `install.sh` doet, idempotent:
 2. Nieuwe release in `/opt/lokale-ai/releases/<versie>-<tijdstempel>/` (houdt er 3), symlinks `current` / `previous`.
 3. Units `lokale-ai.service` (gebruiker `lokaleai`, gesandboxed), `lokale-ai-helper.service` (root-helper,
    unix-socket `/run/lokale-ai-helper/helper.sock`), `lokale-ai-update.path` (zelfupdate, doet niets als CF beheert).
-4. Opent de webpoort en de rechtstreekse HTTPS-poort in een actieve ufw voor privénetwerken (overslaan met `--no-firewall`).
+4. Opent de webpoort en de rechtstreekse HTTPS-poort in een actieve ufw voor privénetwerken (overslaan met `--no-firewall`;
+   de keuze blijft bij latere updates).
 5. Wacht tot 30 s op `/healthz`; komt de app niet op, dan **zet hij automatisch terug** en stopt met een foutcode.
 
 `--managed-by clusterforge` zet `LAI_MANAGED_BY=clusterforge`: de zelfupdateknop onder *Beheer > Updates*
@@ -98,10 +99,12 @@ gezondheidspoort na installeren/bijwerken en voor monitoring. `systemctl is-acti
 |---|---|---|
 | `/var/lib/lokale-ai/lokaleai.db` | gebruikers, instellingen, geschiedenis | `sqlite3 lokaleai.db ".backup /doel/lokaleai.db"` (online, veilig terwijl de app draait) |
 | `/etc/lokale-ai.env` | instellingen + geheimen | bestand kopiëren (0640 houden) |
+| `/etc/lokale-ai/` | `units.allow` en `protected` (wat de app mag bedienen), `tls/` (certificaat) | map kopiëren met rechten |
 | `/var/lib/lokale-ai-services/` | catalogusdiensten (compose + `.env` met sleutels, 0600) | bestanden kopiëren; Docker-volumes `lai-<id>_*` bevatten hun gegevens |
 
 Terugzetten: installeer dezelfde versie, stop `lokale-ai`, wis `lokaleai.db-wal` en `lokaleai.db-shm`, zet de
-drie paden terug, start.
+vier paden terug, start. Zet database en `/etc/lokale-ai.env` altijd samen terug: zonder dezelfde `LAI_SECRET_KEY` zijn de
+MFA-sleutels onleesbaar en moet MFA gereset worden.
 
 ## Monitoring (Zabbix / ntfy)
 

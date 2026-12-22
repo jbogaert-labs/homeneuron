@@ -83,6 +83,8 @@ jobs:
           sudo /opt/lokale-ai/current/deploy/install.sh --uninstall --purge
           ! systemctl is-active lokale-ai
           test ! -e /opt/lokale-ai && sudo test ! -e /etc/lokale-ai.env
+      - name: Installer scenarios (failed update, ports, firewall choice, rollback)
+        run: sudo tests/installer/run.sh dist/lokale-ai-*/
       - name: Update from an earlier release, and back
         env:
           OLD: "0.6.0"

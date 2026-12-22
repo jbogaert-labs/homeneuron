@@ -49,6 +49,10 @@ export default {
 `c` biedt `api`, `t` (teksten van de plugin, valt terug op de algemene teksten), `esc`, `fmt`, `chart`,
 `rangePicker`, `every` (timers die bij navigeren stoppen), `confirmTyped`, `toast` en `isAdmin`.
 
+Soorten instellingen: `text`, `textarea`, `number`, `bool` en `json`. Een `json`-instelling kan haar `shape` noemen; andere
+waarden worden dan geweigerd bij het opslaan: `map` (`{"tekst": "tekst"}`), `strings` (`["tekst"]`), `objects` (`[{...}]`)
+of `named` (`objects` die elk een `name` hebben).
+
 Verpak `manifest.json` (`{"id": "hello", "version": "1.0.0"}`), `plugin.py` en `ui.js` in een zip en
 installeer die onder Beheer > Plugins (vraagt `LAI_ALLOW_EXTERNAL_PLUGINS=1`, een beheerder met MFA
 en een herstart). Externe plugins draaien met dezelfde rechten als de app: installeer alleen code die

@@ -20,11 +20,11 @@ STARTED="$(date +%s)"
 
 status() {  # state [message] [to]
   local tmp="$STATUS.tmp"
-  python3 - "$tmp" "$1" "${2:-}" "${3:-}" "$FROM" "$STARTED" <<'PY'
+  python3 - "$tmp" "$1" "${2:-}" "${3:-}" "$FROM" "$STARTED" "$$" <<'PY'
 import json, sys, time
-path, state, msg, to, frm, started = sys.argv[1:]
+path, state, msg, to, frm, started, pid = sys.argv[1:]
 json.dump({"state": state, "message": msg, "to": to or None, "from": frm or None,
-           "started": int(started), "finished": int(time.time()) if state in ("done", "failed") else None}, open(path, "w"))
+           "started": int(started), "pid": int(pid), "finished": int(time.time()) if state in ("done", "failed") else None}, open(path, "w"))
 PY
   install -m 0640 -o root -g "$GROUP" "$tmp" "$STATUS"
   rm -f "$tmp"
@@ -57,7 +57,9 @@ REPO="${LAI_UPDATE_REPO:-jbogaert-labs/lokale-ai}"
 
 api="https://api.github.com/repos/$REPO/releases/latest"
 log "Asking GitHub for the latest release of $REPO"
-json="$(curl -fsSL "$api")"
+# Never wait forever: a connection that hangs or crawls ends the update with a clear status.
+get() { curl -fsSL --connect-timeout 20 --speed-limit 1000 --speed-time 60 --retry 2 "$@"; }
+json="$(get --max-time 60 "$api")"
 read -r TO url < <(printf '%s' "$json" | python3 -c 'import json,sys
 d=json.load(sys.stdin)
 a=[x["browser_download_url"] for x in d.get("assets",[]) if x["name"].endswith(".tar.gz") and "bundle" in x["name"]]
@@ -72,8 +74,8 @@ if [[ -n "$FROM" && "$newest" == "$FROM" ]]; then
 fi
 status running "" "$TO"
 log "Downloading $TO: $url"
-curl -fsSL -o "$TMP/bundle.tar.gz" "$url"
-curl -fsSL -o "$TMP/bundle.sha256" "$url.sha256"
+get --max-time 1800 -o "$TMP/bundle.tar.gz" "$url"
+get --max-time 60 -o "$TMP/bundle.sha256" "$url.sha256"
 want="$(awk '{print $1}' "$TMP/bundle.sha256")"
 got="$(sha256sum "$TMP/bundle.tar.gz" | awk '{print $1}')"
 [[ "$want" == "$got" ]] || { log "sha256 mismatch, update aborted. Nothing changed."; exit 1; }

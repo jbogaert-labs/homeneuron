@@ -17,6 +17,7 @@ async function draw(el, c, compact, opened = false) {
   if (!d.services.length) { el.innerHTML = `<p class="muted">${c.esc(c.t('none'))}</p>`; return d; }
   if (compact) { el.innerHTML = d.services.map((s) => `<div class="row"><span class="dot ${s.up ? 'ok' : 'bad'}"></span>${c.esc(label(s))}<span class="spacer"></span><span class="muted">${s.uptime == null ? '' : s.uptime + '%'}</span></div>`).join(''); return d; }
   const admin = c.isAdmin;
+  const blocked = admin ? d.services.map((s) => s.not_allowed).filter(Boolean) : [];
   const acts = (s, i) => {
     if (!admin) return '';
     const edit = `<button data-e="${i}">${c.esc(c.t('edit'))}</button>`;
@@ -24,7 +25,8 @@ async function draw(el, c, compact, opened = false) {
     if (!s.manageable) return edit;
     return ['start', 'restart', 'stop'].map((a) => `<button data-a="${a}" data-i="${i}">${c.esc(c.t(a))}</button>`).join(' ') + ' ' + edit;
   };
-  el.innerHTML = `<table><tr><th></th><th>${c.esc(c.t('name'))}</th><th>${c.esc(c.t('purpose'))}</th><th>${c.esc(c.t('used_by'))}</th><th>${c.esc(c.t('http'))}</th><th>${c.esc(c.t('unit'))}</th><th class="num">${c.esc(c.t('latency'))}</th><th class="num">${c.esc(c.t('uptime'))}</th><th class="num">${c.esc(c.t('requests_24h'))}</th><th>${c.esc(c.t('models'))}</th>${admin ? '<th></th>' : ''}</tr>${d.services.map((s, i) => `<tr><td><span class="dot ${s.up ? 'ok' : 'bad'}"></span></td><td>${c.esc(label(s))}${s.catalog ? ` <span class="chip">${c.esc(c.t('managed_by_lai'))}</span>` : ''}${s.plugin ? ` <a class="chip" href="#/p/catalog">${c.esc(c.t('plugin'))}</a>` : ''}</td><td class="muted">${c.esc(tr(s.purpose) || '–')}</td><td>${(s.used_by || []).length ? s.used_by.map((u) => usedBy(u, c, admin)).join(', ') : '<span class="muted">–</span>'}</td><td>${s.http ?? '–'}</td><td>${c.esc(s.unit ?? '–')}</td><td class="num">${c.fmt.ms(s.latency_ms)}</td><td class="num">${s.uptime == null ? '–' : s.uptime + '%'}</td><td class="num">${c.fmt.num(s.requests_24h)}</td><td>${s.models.map((m) => `<span class="chip">${c.esc(m)}</span>`).join('')}</td>${admin ? `<td>${acts(s, i)}</td>` : ''}</tr>`).join('')}</table>`;
+  el.innerHTML = `<table><tr><th></th><th>${c.esc(c.t('name'))}</th><th>${c.esc(c.t('purpose'))}</th><th>${c.esc(c.t('used_by'))}</th><th>${c.esc(c.t('http'))}</th><th>${c.esc(c.t('unit'))}</th><th class="num">${c.esc(c.t('latency'))}</th><th class="num">${c.esc(c.t('uptime'))}</th><th class="num">${c.esc(c.t('requests_24h'))}</th><th>${c.esc(c.t('models'))}</th>${admin ? '<th></th>' : ''}</tr>${d.services.map((s, i) => `<tr><td><span class="dot ${s.up ? 'ok' : 'bad'}"></span></td><td>${c.esc(label(s))}${s.catalog ? ` <span class="chip">${c.esc(c.t('managed_by_lai'))}</span>` : ''}${s.plugin ? ` <a class="chip" href="#/p/catalog">${c.esc(c.t('plugin'))}</a>` : ''}</td><td class="muted">${c.esc(tr(s.purpose) || '–')}</td><td>${(s.used_by || []).length ? s.used_by.map((u) => usedBy(u, c, admin)).join(', ') : '<span class="muted">–</span>'}</td><td>${s.http ?? '–'}</td><td>${c.esc(s.unit ?? '–')}</td><td class="num">${c.fmt.ms(s.latency_ms)}</td><td class="num">${s.uptime == null ? '–' : s.uptime + '%'}</td><td class="num">${c.fmt.num(s.requests_24h)}</td><td>${s.models.map((m) => `<span class="chip">${c.esc(m)}</span>`).join('')}</td>${admin ? `<td>${acts(s, i)}</td>` : ''}</tr>`).join('')}</table>${blocked.length ? `<p class="muted small">${c.esc(c.t('not_allowed', { units: blocked.join(', ') }))}</p>` : ''}`;
+  const again = () => draw(el, c, false).catch((e) => c.toast(c.errText(e)));
   el.querySelectorAll('button[data-a]').forEach((b) => (b.onclick = async () => {
     const s = d.services[+b.dataset.i];
     const action = b.dataset.a;
@@ -37,17 +39,18 @@ async function draw(el, c, compact, opened = false) {
     const s = d.services[+b.dataset.e];
     const tr = b.closest('tr');
     const form = document.createElement('tr');
-    form.innerHTML = `<td></td><td colspan="11"><form class="row"><label>${c.esc(c.t('name'))} <input name="n" maxlength="80"></label><label>${c.esc(c.t('purpose'))} <input name="p" maxlength="200" size="34"></label><label>${c.esc(c.t('used_by'))} <input name="u" maxlength="200" size="24"></label><label>${c.esc(c.t('client_label'))} <input name="c" maxlength="80"></label><button class="primary">${c.esc(c.t('save'))}</button>${s.catalog ? '' : `<button type="button" class="danger" data-f title="${c.esc(c.t('forget_hint'))}">${c.esc(c.t('forget'))}</button>`}</form></td>`;
+    form.innerHTML = `<td></td><td colspan="11"><form class="row"><label>${c.esc(c.t('name'))} <input name="n" maxlength="80"></label><label>${c.esc(c.t('purpose'))} <input name="p" maxlength="200" size="34"></label><label>${c.esc(c.t('used_by'))} <input name="u" maxlength="200" size="24"></label><label>${c.esc(c.t('client_label'))} <input name="c" maxlength="80"></label><button class="primary">${c.esc(c.t('save'))}</button><button type="button" data-x>${c.esc(c.t('cancel'))}</button>${s.catalog ? '' : `<button type="button" class="danger" data-f title="${c.esc(c.t('forget_hint'))}">${c.esc(c.t('forget'))}</button>`}</form></td>`;
     const f = form.querySelector('form');
     f.n.value = s.name; f.p.value = typeof s.purpose === 'string' ? s.purpose : ''; f.u.value = s.used_by_manual || ''; f.c.value = s.client || '';
     tr.after(form);
     b.disabled = true;
+    form.querySelector('[data-x]').onclick = () => { form.remove(); b.disabled = false; b.focus(); };
     f.onsubmit = async (e) => {
       e.preventDefault();
-      try { await c.api('/edit', { body: { name: s.name, new_name: f.n.value.trim(), purpose: f.p.value.trim(), used_by: f.u.value.trim(), client: f.c.value.trim() } }); draw(el, c, false); } catch (err) { c.toast(c.errText(err)); }
+      try { await c.api('/edit', { body: { name: s.name, new_name: f.n.value.trim(), purpose: f.p.value.trim(), used_by: f.u.value.trim(), client: f.c.value.trim() } }); again(); } catch (err) { c.toast(c.errText(err)); }
     };
     const fb = form.querySelector('[data-f]');
-    if (fb) fb.onclick = async () => { try { await c.api('/forget', { body: { name: s.name } }); draw(el, c, false); } catch (err) { c.toast(c.errText(err)); } };
+    if (fb) fb.onclick = async () => { try { await c.api('/forget', { body: { name: s.name } }); again(); el.dispatchEvent(new Event('forgotten')); } catch (err) { c.toast(c.errText(err)); } };
   }));
   return d;
 }
@@ -92,5 +95,6 @@ export default {
       dis.querySelectorAll('[data-r]').forEach((b) => (b.onclick = async () => { try { await c.api('/restore', { body: { name: r.dismissed[+b.dataset.r] } }); drawDismissed(); } catch (e) { c.toast(c.errText(e)); } }));
     };
     drawDismissed().catch(() => {});
+    el.addEventListener('forgotten', () => drawDismissed().catch(() => {}));
   },
 };

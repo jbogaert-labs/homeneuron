@@ -4,7 +4,7 @@
 #   sudo ./deploy/install.sh --rollback # go back to the previous version
 #   sudo ./deploy/install.sh --port 8095 --managed-by clusterforge
 #   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
-#   sudo ./deploy/install.sh --no-firewall          # leave ufw alone (e.g. when ClusterForge manages it)
+#   sudo ./deploy/install.sh --no-firewall          # leave ufw alone, also in later updates
 #   sudo ./deploy/install.sh --with-ollama          # also install Ollama (official installer, needs internet)
 #   sudo ./deploy/install.sh --allow-from 192.168.1.0/24,10.0.0.5  # ufw: who may reach the web port (default: private ranges)
 #   sudo ./deploy/install.sh --admin-user alex      # name of the first admin (new installs only; default: admin)
@@ -22,11 +22,12 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT=""
 MANAGED=""
 ACTION=install
-FIREWALL=1
+FIREWALL=""   # empty = keep the stored choice; 0 = --no-firewall; 1 = --allow-from
 PURGE=0
 ADMIN_USER=""
 WITH_OLLAMA=0
-ALLOW_FROM="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+ALLOW_FROM=""
+PRIVATE_NETS="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 SETS=()
 # Language of the messages: --lang/--taal, else LAI_LANG, else the locale (nl_* -> Dutch), else English.
 LNG="${LAI_LANG:-${LC_ALL:-${LC_MESSAGES:-${LANG:-en}}}}"
@@ -43,7 +44,7 @@ while [[ $# -gt 0 ]]; do
     --set) SETS+=("$2"); shift ;;
     --no-firewall) FIREWALL=0 ;;
     --admin-user) ADMIN_USER="$2"; shift ;;
-    --allow-from) ALLOW_FROM="$2"; shift ;;
+    --allow-from) ALLOW_FROM="$2"; FIREWALL=1; shift ;;
     --with-ollama) WITH_OLLAMA=1 ;;
     --verwijder|--uninstall) ACTION=uninstall ;;
     --purge) PURGE=1 ;;
@@ -56,7 +57,7 @@ HomeNeuron installer. Voer uit als root vanuit een uitgepakte release-bundel:
   sudo ./deploy/install.sh --rollback # terug naar de vorige versie (alias: --terug)
   sudo ./deploy/install.sh --port 8095 --managed-by clusterforge
   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
-  sudo ./deploy/install.sh --no-firewall          # ufw niet aanraken (bv. als ClusterForge het beheert)
+  sudo ./deploy/install.sh --no-firewall          # ufw niet aanraken, ook niet bij latere updates
   sudo ./deploy/install.sh --with-ollama          # ook Ollama installeren (officiële installer, internet nodig)
   sudo ./deploy/install.sh --allow-from 192.168.1.0/24,10.0.0.5  # ufw: wie de webpoort mag bereiken (standaard: privébereiken)
   sudo ./deploy/install.sh --admin-user alex      # naam van de eerste beheerder (alleen nieuwe installaties; standaard: admin)
@@ -80,6 +81,20 @@ die() { printf '\033[1;31m[lokale-ai]\033[0m %s\n' "$*" >&2; exit 1; }
 
 env_get() { grep -E "^$1=" "$ENVF" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 
+# Set KEY=VALUE in the settings file: replace the line, or add one. A last line without a newline is ended first,
+# so a new setting never sticks to the previous one.
+env_set() {
+  python3 - "$ENVF" "$1" "$2" <<'PYEOF'
+import sys
+path, key, val = sys.argv[1:]
+lines = open(path).read().splitlines()
+new = [f"{key}={val}" if ln.startswith(key + "=") else ln for ln in lines]
+if not any(ln.startswith(key + "=") for ln in lines):
+    new.append(f"{key}={val}")
+open(path, "w").write("\n".join(new) + "\n")
+PYEOF
+}
+
 health() {
   local port host
   port="$(env_get LAI_PORT)"
@@ -93,9 +108,9 @@ health() {
   return 1
 }
 
-port_busy() {
-  # Something other than HomeNeuron already listens on the port.
-  systemctl is-active --quiet lokale-ai.service 2>/dev/null && return 1
+port_busy() {  # port, port in use by the running version (empty on a new install)
+  # Something other than HomeNeuron already listens on the port. The port that the running version has is fine.
+  [[ $1 == "$2" ]] && systemctl is-active --quiet lokale-ai.service 2>/dev/null && return 1
   if command -v ss >/dev/null; then grep -q . <<<"$(ss -Hltn "sport = :$1" 2>/dev/null)"; return $?; fi
   return 1
 }
@@ -144,6 +159,40 @@ tune_sandbox() {
   say "$(t "WARNING: this machine refuses part of the service sandbox (status $ns/$sc). That part is switched off in $DROPIN. For an LXC container: enable nesting and run the installer again." "LET OP: deze machine weigert een deel van de service-sandbox (status $ns/$sc). Dat deel staat uit in $DROPIN. Bij een LXC-container: zet nesting aan en voer de installer opnieuw uit.")"
 }
 
+# ---------------------------------------------------------------- firewall --
+# Only rules with our own comment are ever removed.
+ufw_active() { command -v ufw >/dev/null && grep -q "Status: active" <<<"$(ufw status 2>/dev/null)"; }
+
+ufw_sources() {  # port: who may reach it now, one source per line
+  ufw status 2>/dev/null | awk -v p="$1/tcp" '$1 == p && $2 == "ALLOW" { print ($3 == "IN" ? $4 : $3) }' | sort -u
+}
+
+ufw_own() {  # port or "": numbers of our own rules (for that port), highest first, so deleting keeps the rest valid
+  ufw status numbered 2>/dev/null | grep "# lokale-ai" | grep -E "^\[ *[0-9]+\] ${1:+$1/tcp }" \
+    | sed -E 's/^\[ *([0-9]+)\].*/\1/' | sort -rn || true
+}
+
+ufw_drop_own() {
+  local n
+  for n in $(ufw_own "$1"); do ufw --force delete "$n" >/dev/null || return 0; done
+}
+
+ufw_open() {  # port, sources separated by commas or newlines
+  local net
+  for net in ${2//,/ }; do
+    [[ $net == Anywhere ]] && net=any
+    ufw allow proto tcp from "$net" to any port "$1" comment lokale-ai >/dev/null
+  done
+}
+
+# The units as they came with a release, so a version always runs with its own.
+install_units() {
+  local src="$1/deploy/systemd"
+  [[ -f $src/lokale-ai.service ]] || return 0
+  install -m 0644 "$src/"lokale-ai.service "$src/"lokale-ai-update.{path,service} "$src/"lokale-ai-helper.service \
+    /etc/systemd/system/
+}
+
 start_service() {
   tune_sandbox
   systemctl daemon-reload
@@ -163,17 +212,29 @@ if [[ $ACTION == uninstall ]]; then
   rm -rf /etc/systemd/system/lokale-ai.service.d
   systemctl daemon-reload
   rm -rf "$PREFIX"
-  if command -v ufw >/dev/null; then
-    while grep -q "# lokale-ai" <<<"$(ufw status numbered 2>/dev/null)"; do
-      n="$(ufw status numbered | grep "# lokale-ai" | head -1 | sed -E 's/^\[ *([0-9]+)\].*/\1/')"
-      ufw --force delete "$n" >/dev/null || break
-    done
-  fi
+  if command -v ufw >/dev/null; then ufw_drop_own ""; fi
   if [[ $PURGE == 1 ]]; then
     rm -rf "$DATA" "$ENVF" /root/lokale-ai-admin.txt /var/lib/lokale-ai-update /var/lib/lokale-ai-backups /etc/lokale-ai
-    rmdir /var/lib/lokale-ai-services 2>/dev/null || true  # only when no service from the catalog is left in it
+    # Settings of catalog services (they can hold API keys). A service that still has containers keeps its folder:
+    # without it, it could no longer be stopped or removed.
+    LEFT=()
+    for d in /var/lib/lokale-ai-services/*/; do
+      [[ -d $d ]] || continue
+      id="$(basename "$d")"
+      if command -v docker >/dev/null \
+        && ! c="$(docker ps -aq --filter "label=com.docker.compose.project=lai-$id" 2>/dev/null)" || [[ -n ${c:-} ]]; then
+        LEFT+=("$id")
+      else
+        rm -rf -- "$d"
+      fi
+      c=""
+    done
+    rmdir /var/lib/lokale-ai-services 2>/dev/null || true
     userdel "$SVC_USER" 2>/dev/null || true
     say "$(t "Removed, including data and settings." "Verwijderd, inclusief data en instellingen.")"
+    if ((${#LEFT[@]})); then
+      say "$(t "Kept, because their containers can still be there: ${LEFT[*]}. Their settings (these can hold API keys) are in /var/lib/lokale-ai-services. To remove one: docker compose -p lai-NAME down (add -v to delete its data), then delete its folder." "Bewaard, want hun containers kunnen er nog zijn: ${LEFT[*]}. Hun instellingen (daar kunnen API-sleutels in staan) staan in /var/lib/lokale-ai-services. Er een verwijderen: docker compose -p lai-NAAM down (met -v wis je ook de gegevens), en wis daarna zijn map.")"
+    fi
   else
     say "$(t "Removed. Data kept in $DATA and settings in $ENVF (use --purge to delete them)." "Verwijderd. Data bewaard in $DATA en instellingen in $ENVF (gebruik --purge om ze te wissen).")"
   fi
@@ -186,6 +247,15 @@ fi
 BACKUPS=/var/lib/lokale-ai-backups
 as_svc() { runuser -u "$SVC_USER" -- "$@"; }
 
+BACKUP=""  # the backup made in this run
+version_of() {  # release directory: the version in it ("" when it cannot be read)
+  local f
+  for f in "$1"/venv/lib/python3*/site-packages/lokaleai/__init__.py; do
+    [[ -f $f ]] && sed -nE 's/^__version__ = "([^"]+)".*/\1/p' "$f" | head -1 && return 0
+  done
+  return 0
+}
+
 backup_db() {
   id "$SVC_USER" >/dev/null 2>&1 || return 0
   if ! as_svc test -f "$DATA/lokaleai.db"; then
@@ -197,6 +267,7 @@ backup_db() {
   [[ "$(stat -c %U "$BACKUPS")" == root && ! -L "$BACKUPS" ]] || die "Unsafe backup directory $BACKUPS"
   local name tmp
   name="$(date +%Y%m%d-%H%M%S)"
+  while [[ -e $BACKUPS/$name ]]; do sleep 1; name="$(date +%Y%m%d-%H%M%S)"; done
   tmp="$(as_svc mktemp "$DATA/.backup.XXXXXX")"
   # sqlite's online backup (consistent while the app runs), as the service user, into its own temp file.
   if as_svc "$PY" - "$DATA/lokaleai.db" "$tmp" <<'PYEOF'
@@ -212,6 +283,9 @@ PYEOF
   as_svc cat "$tmp" > "$BACKUPS/$name/lokaleai.db"
   as_svc rm -f "$tmp"
   chmod 0600 "$BACKUPS/$name/lokaleai.db"
+  # Which version this database belongs to: a rollback needs one that the older version can read.
+  if [[ -L $PREFIX/current ]]; then version_of "$(readlink -f "$PREFIX/current")" > "$BACKUPS/$name/version"; fi
+  BACKUP="$BACKUPS/$name"
   say "$(t "Database backup" "Databaseback-up"): $BACKUPS/$name"
 }
 
@@ -240,23 +314,36 @@ move_old_backups() {
   say "$(t "Older database backups moved to $BACKUPS (root only)." "Oudere databaseback-ups verplaatst naar $BACKUPS (alleen root).")"
 }
 
-# Keep the newest 5. Names are made by backup_db (digits and a dash), anything else is left alone.
+# Keep the newest 5, and the one that a rollback needs. Names are made by backup_db, anything else is left alone.
 prune_backups() {
   [[ -d $BACKUPS ]] || return 0
   local -a all=()
-  local d
+  local d keep=""
+  if [[ -L $PREFIX/previous ]]; then keep="$(backup_for "$(version_of "$(readlink -f "$PREFIX/previous")")")"; fi
   while IFS= read -r -d '' d; do
     [[ $(basename "$d") =~ ^[0-9]{8}-[0-9]{6}$ ]] && all+=("$d")
   done < <(find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d -print0 | sort -z)
   local n=${#all[@]}
   ((n > 5)) || return 0
-  for d in "${all[@]:0:n-5}"; do rm -rf -- "$d"; done
+  for d in "${all[@]:0:n-5}"; do [[ $d == "$keep" ]] || rm -rf -- "$d"; done
 }
 
-newest_backup() {
+list_backups() {
   [[ -d $BACKUPS ]] || return 0
   find "$BACKUPS" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}-[0-9]{6}' -print0 \
-    | sort -z | tr '\0' '\n' | tail -1
+    | sort -z | tr '\0' '\n'
+}
+newest_backup() { list_backups | tail -1; }
+
+# The newest backup that belongs to a version. Backups made before 0.8.0 do not say which version they are of:
+# the newest of those is used when none matches.
+backup_for() {
+  local d hit="" plain=""
+  while IFS= read -r d; do
+    [[ -n $d ]] || continue
+    if [[ ! -f $d/version ]]; then plain="$d"; elif [[ -n $1 && "$(cat "$d/version")" == "$1" ]]; then hit="$d"; fi
+  done < <(list_backups)
+  printf '%s' "${hit:-$plain}"
 }
 
 # Put a backup back: root reads its own copy, the service user writes it into the data dir.
@@ -272,14 +359,20 @@ if [[ $ACTION == rollback ]]; then
   prev="$(readlink -f "$PREFIX/previous")"
   cur="$(readlink -f "$PREFIX/current")"
   say "$(t "Rolling back" "Terug naar vorige versie:") $(basename "$cur") -> $(basename "$prev")"
-  latest_backup="$(newest_backup)"
+  latest_backup="$(backup_for "$(version_of "$prev")")"
+  PY="$(command -v python3)"
+  # What changed since the update stays available: rolling back once more brings it back.
+  (backup_db) || say "$(t "Continuing without a copy of the current database." "Verder zonder kopie van de huidige database.")"
   systemctl stop lokale-ai.service || true
   if [[ -n $latest_backup ]]; then
     restore_db "$latest_backup"
     say "$(t "Database restored from" "Database teruggezet uit") $latest_backup"
+  else
+    say "$(t "No database backup of that version: the current database stays in use." "Geen databaseback-up van die versie: de huidige database blijft in gebruik.")"
   fi
   ln -sfn "$prev" "$PREFIX/current"
   ln -sfn "$cur" "$PREFIX/previous"
+  install_units "$prev"
   start_service || die "$(t "Service did not come up after rollback. See: journalctl -u lokale-ai -n 50" "Dienst kwam niet op na het terugzetten. Zie: journalctl -u lokale-ai -n 50")"
   say "$(t "Rolled back." "Teruggezet.")"
   exit 0
@@ -311,6 +404,20 @@ id "$SVC_USER" >/dev/null 2>&1 || useradd --system --home-dir "$DATA" --shell /u
 getent group systemd-journal >/dev/null && usermod -aG systemd-journal "$SVC_USER" || true
 install -d -o "$SVC_USER" -g "$SVC_USER" -m 0750 "$DATA"
 install -d -m 0755 "$PREFIX/releases"
+OLD=""  # the release that runs now; a failed update goes back to it
+if [[ -L $PREFIX/current && -d "$(readlink -f "$PREFIX/current")" ]]; then OLD="$(readlink -f "$PREFIX/current")"; fi
+NEW_DB=0
+[[ -e $DATA/lokaleai.db || -L $DATA/lokaleai.db ]] || NEW_DB=1
+IFS=, read -r -a NETS <<<"$ALLOW_FROM"
+for net in "${NETS[@]}"; do
+  [[ $net =~ ^[0-9.]+(/[0-9]{1,2})?$|^[0-9a-fA-F:]+(/[0-9]{1,3})?$ ]] || die "$(t "Invalid --allow-from entry" "Ongeldige --allow-from-waarde"): $net"
+done
+for kv in "${SETS[@]}"; do
+  [[ ${kv%%=*} =~ ^LAI_[A-Z0-9_]+$ ]] || die "$(t "--set only accepts LAI_* variables" "--set aanvaardt alleen LAI_*-variabelen"): ${kv%%=*}"
+  [[ $kv != *$'\n'* ]] || die "$(t "--set value for ${kv%%=*} contains a newline" "--set-waarde voor ${kv%%=*} bevat een nieuwe regel")"
+done
+ADMIN_USER="${ADMIN_USER:-admin}"
+[[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] || die "$(t "Invalid --admin-user." "Ongeldige --admin-user.")"
 
 # Back up the database before touching anything.
 # The data dir belongs to the service user, so root never reads or writes through it: the service user makes
@@ -340,6 +447,18 @@ chmod 0755 "$REL/deploy/"*.sh
 
 # Environment file: create once, keep user changes on updates.
 FIRST=0
+ENV_BEFORE=""  # copy of the settings as they were, put back when the update fails
+OLD_PORT=""
+OLD_TLSP=""
+if [[ -f $ENVF ]]; then
+  ENV_BEFORE="$(mktemp)"
+  trap 'rm -f "$ENV_BEFORE"' EXIT
+  cat "$ENVF" > "$ENV_BEFORE"
+  OLD_PORT="$(env_get LAI_PORT)"
+  OLD_PORT="${OLD_PORT:-8095}"
+  OLD_TLSP="$(env_get LAI_TLS_PORT)"
+fi
+restore_env() { [[ -z $ENV_BEFORE ]] || cat "$ENV_BEFORE" > "$ENVF"; }  # in place: owner and mode stay
 if [[ ! -f $ENVF ]]; then
   FIRST=1
   install -m 0640 -o root -g "$SVC_USER" "$HERE/deploy/lokale-ai.env.example" "$ENVF"
@@ -347,30 +466,43 @@ if [[ ! -f $ENVF ]]; then
     if [[ -d $d ]]; then sed -i "s|^LAI_OLLAMA_MODELS_DIR=.*|LAI_OLLAMA_MODELS_DIR=$d|" "$ENVF"; break; fi
   done
 fi
-[[ -n $PORT ]] && sed -i "s|^LAI_PORT=.*|LAI_PORT=$PORT|" "$ENVF"
-[[ -n $MANAGED ]] && sed -i "s|^LAI_MANAGED_BY=.*|LAI_MANAGED_BY=$MANAGED|" "$ENVF"
-for kv in "${SETS[@]}"; do
-  key="${kv%%=*}"; val="${kv#*=}"
-  [[ $key =~ ^LAI_[A-Z0-9_]+$ ]] || die "$(t "--set only accepts LAI_* variables" "--set aanvaardt alleen LAI_*-variabelen"): $key"
-  [[ $val != *$'\n'* ]] || die "$(t "--set value for $key contains a newline" "--set-waarde voor $key bevat een nieuwe regel")"
-  if grep -qE "^${key}=" "$ENVF"; then
-    "$PY" - "$ENVF" "$key" "$val" <<'PYEOF'
-import sys
-path, key, val = sys.argv[1:]
-lines = open(path).read().splitlines()
-lines = [f"{key}={val}" if ln.startswith(key + "=") else ln for ln in lines]
-open(path, "w").write("\n".join(lines) + "\n")
-PYEOF
+[[ -z $PORT ]] || env_set LAI_PORT "$PORT"
+[[ -z $MANAGED ]] || env_set LAI_MANAGED_BY "$MANAGED"
+for kv in "${SETS[@]}"; do env_set "${kv%%=*}" "${kv#*=}"; done
+
+# Checked before anything of the running version changes.
+WEB="$(env_get LAI_PORT)"
+WEB="${WEB:-8095}"
+if port_busy "$WEB" "$OLD_PORT"; then
+  restore_env
+  [[ $FIRST == 0 ]] || rm -f "$ENVF"
+  rm -rf "$REL"
+  die "$(t "Port $WEB is already in use by another program. Choose another one with --port." "Poort $WEB is al in gebruik door een ander programma. Kies een andere met --port.")"
+fi
+
+# Who may reach the ports is a choice that every later run keeps, also the self-update.
+if [[ $FIREWALL == 0 ]]; then
+  env_set LAI_FIREWALL 0
+elif [[ -n $ALLOW_FROM ]]; then
+  env_set LAI_FIREWALL 1
+  env_set LAI_ALLOW_FROM "$ALLOW_FROM"
+elif [[ -z "$(env_get LAI_FIREWALL)" ]]; then
+  if [[ $FIRST == 1 ]]; then
+    env_set LAI_FIREWALL 1
+    env_set LAI_ALLOW_FROM "$PRIVATE_NETS"
+  elif ufw_active && [[ -n "$(ufw_own "$OLD_PORT")" ]]; then
+    # Installed before the choice was stored: our rules are there, so keep the sources they have now.
+    env_set LAI_FIREWALL 1
+    env_set LAI_ALLOW_FROM "$(ufw_sources "$OLD_PORT" | paste -sd, -)"
   else
-    printf '%s=%s\n' "$key" "$val" >> "$ENVF"
+    env_set LAI_FIREWALL 0
   fi
-done
+fi
 
 # Key that seals the MFA seeds in the database (a copy of the database alone then gives no MFA codes).
 # Made once; keep it with the settings file (losing it means resetting MFA with the admin CLI).
 if ! grep -qE '^LAI_SECRET_KEY=.+' "$ENVF"; then
-  sed -i '/^LAI_SECRET_KEY=$/d' "$ENVF"
-  printf 'LAI_SECRET_KEY=%s\n' "$("$PY" -c 'import secrets;print(secrets.token_urlsafe(32))')" >> "$ENVF"
+  env_set LAI_SECRET_KEY "$("$PY" -c 'import secrets;print(secrets.token_urlsafe(32))')"
 fi
 
 # Older settings files set LAI_SECURE_COOKIES=0 explicitly. With an https:// public URL that sent the session
@@ -384,17 +516,14 @@ fi
 # Direct HTTPS next to the plain web port, with a certificate made here. Logging in then also works without the
 # reverse proxy (the session cookie needs HTTPS once the public URL is https). LAI_TLS_PORT=0 switches it off.
 TLS_DIR=/etc/lokale-ai/tls
-TLS_NEW=0
 if ! grep -q '^LAI_TLS_PORT=' "$ENVF"; then
-  WEB="$(env_get LAI_PORT)"
-  TLSP=$((${WEB:-8095} + 1))
+  TLSP=$((WEB + 1))
   if ! command -v openssl >/dev/null; then
     say "$(t "openssl not found: no direct HTTPS port. Install openssl and run this again to get one." "openssl niet gevonden: geen rechtstreekse HTTPS-poort. Installeer openssl en voer dit opnieuw uit.")"
   elif command -v ss >/dev/null && grep -q . <<<"$(ss -Hltn "sport = :$TLSP" 2>/dev/null)"; then
     say "$(t "Port $TLSP is in use: no direct HTTPS port. Choose one with --set LAI_TLS_PORT=..." "Poort $TLSP is in gebruik: geen rechtstreekse HTTPS-poort. Kies er een met --set LAI_TLS_PORT=...")"
   else
-    printf 'LAI_TLS_PORT=%s\n' "$TLSP" >> "$ENVF"
-    TLS_NEW=1
+    env_set LAI_TLS_PORT "$TLSP"
   fi
 fi
 TLSP="$(env_get LAI_TLS_PORT)"
@@ -430,46 +559,17 @@ make_cert() {
 make_cert
 
 # No question for the name: in `curl … | sudo bash` the answer never arrives. The last lines show who was made.
-ADMIN_USER="${ADMIN_USER:-admin}"
-[[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] || die "$(t "Invalid --admin-user." "Ongeldige --admin-user.")"
+# The file with the password is there before the account is: the account never exists without it.
 ADMIN_PW=""
-if [[ $FIRST == 1 ]]; then
+if [[ $FIRST == 1 && $NEW_DB == 1 ]]; then
   ADMIN_PW="$("$PY" -c 'import secrets;print(secrets.token_urlsafe(18))')"
-  printf 'LAI_ADMIN_USER=%s\nLAI_ADMIN_PASSWORD=%s\n' "$ADMIN_USER" "$ADMIN_PW" >> "$ENVF"
+  (umask 077; printf 'user: %s\npassword: %s\n' "$ADMIN_USER" "$ADMIN_PW" > /root/lokale-ai-admin.txt)
+  env_set LAI_ADMIN_USER "$ADMIN_USER"
+  env_set LAI_ADMIN_PASSWORD "$ADMIN_PW"
 fi
+drop_admin_env() { sed -i '/^LAI_ADMIN_USER=/d;/^LAI_ADMIN_PASSWORD=/d' "$ENVF"; }
 
-# Host firewall: if ufw is active, allow the web port from the chosen sources only (once).
-# Default: the private ranges; narrow it with --allow-from (e.g. the reverse proxy's address).
-if [[ $FIREWALL == 1 ]] && command -v ufw >/dev/null && grep -q "Status: active" <<<"$(ufw status 2>/dev/null)"; then
-  LPORT="$(grep -E '^LAI_PORT=' "$ENVF" | cut -d= -f2)"
-  if ! grep -qE "^${LPORT:-8095}/tcp .*ALLOW" <<<"$(ufw status)"; then
-    IFS=, read -r -a NETS <<<"$ALLOW_FROM"
-    for net in "${NETS[@]}"; do
-      [[ $net =~ ^[0-9.]+(/[0-9]{1,2})?$|^[0-9a-fA-F:]+(/[0-9]{1,3})?$ ]] || die "$(t "Invalid --allow-from entry" "Ongeldige --allow-from-waarde"): $net"
-      ufw allow proto tcp from "$net" to any port "${LPORT:-8095}" comment lokale-ai >/dev/null
-    done
-    say "$(t "ufw: port ${LPORT:-8095}/tcp opened for" "ufw: poort ${LPORT:-8095}/tcp geopend voor") $ALLOW_FROM"
-  fi
-  # The direct HTTPS port gets the same sources as the web port has now (also when someone narrowed those).
-  if [[ $TLS_NEW == 1 ]] && ! grep -qE "^${TLSP}/tcp .*ALLOW" <<<"$(ufw status)"; then
-    while read -r net; do
-      [[ $net == Anywhere ]] && net=any
-      ufw allow proto tcp from "$net" to any port "$TLSP" comment lokale-ai >/dev/null
-    done < <(ufw status | awk -v p="${LPORT:-8095}/tcp" '$1 == p && $2 == "ALLOW" { print ($3 == "IN" ? $4 : $3) }' | sort -u)
-    say "$(t "ufw: port ${TLSP}/tcp (direct HTTPS) opened for the same sources" "ufw: poort ${TLSP}/tcp (rechtstreekse HTTPS) geopend voor dezelfde bronnen")"
-  fi
-fi
-
-LPORT_CHECK="$(env_get LAI_PORT)"
-if port_busy "${LPORT_CHECK:-8095}"; then
-  [[ -n $ADMIN_PW ]] && sed -i '/^LAI_ADMIN_USER=/d;/^LAI_ADMIN_PASSWORD=/d' "$ENVF"
-  [[ $FIRST == 1 ]] && rm -f "$ENVF"
-  rm -rf "$REL"
-  die "$(t "Port ${LPORT_CHECK:-8095} is already in use by another program. Choose another one with --port." "Poort ${LPORT_CHECK:-8095} is al in gebruik door een ander programma. Kies een andere met --port.")"
-fi
-
-install -m 0644 "$HERE/deploy/systemd/"lokale-ai.service "$HERE/deploy/systemd/"lokale-ai-update.{path,service} \
-  "$HERE/deploy/systemd/"lokale-ai-helper.service /etc/systemd/system/
+install_units "$HERE"
 install -d -m 0750 /var/lib/lokale-ai-services
 # Update log + status: written by root (update.sh), read by the app. Outside the app's own data dir so the app
 # user cannot swap these files for links to other files that root would then write to.
@@ -513,25 +613,61 @@ for u in (ln.strip() for ln in sys.stdin):
   UNITS="$(grep -vc '^#' /etc/lokale-ai/units.allow || true)"
   [[ $UNITS == 0 ]] || say "$(t "Services you can start and stop from the web interface: $UNITS (list: /etc/lokale-ai/units.allow)." "Diensten die je vanuit de webinterface kan starten en stoppen: $UNITS (lijst: /etc/lokale-ai/units.allow).")"
 fi
-[[ -L $PREFIX/current ]] && ln -sfn "$(readlink -f "$PREFIX/current")" "$PREFIX/previous"
+PREV_BEFORE="$(readlink "$PREFIX/previous" 2>/dev/null || true)"
+# Installing the same version again keeps the previous one: that is where a rollback should go.
+if [[ -n $OLD && "$(version_of "$OLD")" != "$VERSION" ]]; then ln -sfn "$OLD" "$PREFIX/previous"; fi
 ln -sfn "$REL" "$PREFIX/current"
 
 if ! start_service; then
-  say "$(t "New version did not come up. Rolling back." "Nieuwe versie kwam niet op. Terug naar de vorige.")"
-  if [[ -L $PREFIX/previous ]]; then
-    ln -sfn "$(readlink -f "$PREFIX/previous")" "$PREFIX/current"
-    start_service || true
+  systemctl stop lokale-ai.service || true
+  if [[ -n $OLD ]]; then
+    # Everything back as it was: the version, its units, the settings, and the database (the new version may have
+    # changed it in a way the old one cannot read).
+    say "$(t "New version did not come up. Rolling back." "Nieuwe versie kwam niet op. Terug naar de vorige.")"
+    restore_env
+    [[ -z $BACKUP ]] || restore_db "$BACKUP"
+    ln -sfn "$OLD" "$PREFIX/current"
+    if [[ -n $PREV_BEFORE ]]; then ln -sfn "$PREV_BEFORE" "$PREFIX/previous"; else rm -f "$PREFIX/previous"; fi
+    install_units "$OLD"
+    if start_service; then
+      say "$(t "The previous version runs again, with its settings and database." "De vorige versie draait weer, met haar instellingen en database.")"
+    fi
+    rm -rf "$REL"
+    die "$(t "Update failed. See: journalctl -u lokale-ai -n 100" "Update mislukt. Zie: journalctl -u lokale-ai -n 100")"
   fi
-  # Never leave the first admin password readable in the settings file.
-  [[ -n $ADMIN_PW ]] && sed -i '/^LAI_ADMIN_USER=/d;/^LAI_ADMIN_PASSWORD=/d' "$ENVF"
-  die "$(t "Install failed. See: journalctl -u lokale-ai -n 50" "Installatie mislukt. Zie: journalctl -u lokale-ai -n 50")"
+  # A new install: undo it, so running the installer again starts from scratch and shows a password that works.
+  systemctl disable --now lokale-ai.service lokale-ai-helper.service lokale-ai-update.path >/dev/null 2>&1 || true
+  rm -f "$PREFIX/current"
+  if [[ $FIRST == 1 ]]; then
+    rm -f "$ENVF"
+    if [[ $NEW_DB == 1 ]]; then
+      as_svc rm -f "$DATA/lokaleai.db" "$DATA/lokaleai.db-wal" "$DATA/lokaleai.db-shm"
+      rm -f /root/lokale-ai-admin.txt
+    fi
+  fi
+  rm -rf "$REL"
+  die "$(t "Install failed and was undone. See: journalctl -u lokale-ai -n 50. Then run the installer again." "Installatie mislukt en teruggedraaid. Zie: journalctl -u lokale-ai -n 50. Voer de installer daarna opnieuw uit.")"
 fi
+# The account exists now; the password does not stay in the settings file.
+[[ -z $ADMIN_PW ]] || drop_admin_env
 
-if [[ -n $ADMIN_PW ]]; then
-  # Bootstrap account exists now; drop the password from the env file.
-  sed -i '/^LAI_ADMIN_USER=/d;/^LAI_ADMIN_PASSWORD=/d' "$ENVF"
-  umask 077
-  printf 'user: %s\npassword: %s\n' "$ADMIN_USER" "$ADMIN_PW" > /root/lokale-ai-admin.txt
+# Host firewall (ufw), only when it is active and we manage it. Rules are made on a new install, when --allow-from is
+# given, and for a port that changed. In every other run they stay as they are, also when someone removed them.
+if [[ "$(env_get LAI_FIREWALL)" == 1 ]] && ufw_active; then
+  FROM="$(env_get LAI_ALLOW_FROM)"
+  open_port() {  # new port, port before
+    [[ -n $1 ]] || return 0
+    [[ $FIRST == 1 || -n $ALLOW_FROM || $1 != "$2" ]] || return 0
+    [[ -z $2 ]] || ufw_drop_own "$2"
+    ufw_drop_own "$1"
+    [[ -z "$(ufw_sources "$1")" ]] || return 0  # someone made a rule for it
+    ufw_open "$1" "$FROM"
+    say "$(t "ufw: port $1/tcp opened for" "ufw: poort $1/tcp geopend voor") $FROM"
+  }
+  [[ -z $OLD_TLSP || $OLD_TLSP == "$TLSP" ]] || ufw_drop_own "$OLD_TLSP"
+  [[ -z $OLD_PORT || $OLD_PORT == "$WEB" ]] || ufw_drop_own "$OLD_PORT"
+  open_port "$WEB" "$OLD_PORT"
+  open_port "$TLSP" "$OLD_TLSP"
 fi
 
 # Ollama is not part of HomeNeuron: install it on request, otherwise point the way.

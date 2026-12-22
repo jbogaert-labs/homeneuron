@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import errno
 import getpass
 import ipaddress
 import json
 import logging
 import os
+import re
 import socket
 import sqlite3
 import ssl
@@ -26,12 +28,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, crash, updates
-from .auth import bootstrap_admin, ensure_setup_token, seal_seeds, users_router
+from .auth import USERNAME_PATTERN, bootstrap_admin, ensure_setup_token, find_user, seal_seeds, users_router
 from .auth import router as auth_router
 from .config import OFFICIAL_REPO, Settings
 from .context import Context, User, ctx, current_user, require_admin, setting_lock
 from .db import DB, is_disk_full
-from .plugins import PLUGIN_ID, PluginRegistry, install_zip
+from .plugins import PLUGIN_ID, PluginRegistry, fits, install_zip
 from .plugins.usage import build_proxy
 from .security import Busy
 
@@ -63,6 +65,23 @@ class SideServer(uvicorn.Server):
         yield
 
 
+def _listen(host: str, port: int) -> socket.socket:
+    host = host.strip("[]") or "0.0.0.0"
+    return socket.create_server((host, port), family=socket.AF_INET6 if ":" in host else socket.AF_INET)
+
+
+def _proxy_server(c: Context) -> tuple[SideServer, socket.socket] | None:
+    """The metering proxy. A port that is in use switches off only the proxy; the Usage page says so."""
+    s = c.settings
+    try:
+        sock = _listen(s.proxy_host, s.proxy_port)
+    except (OSError, OverflowError) as exc:
+        log.error("the metering proxy is off, port %s cannot be used: %s", s.proxy_port, exc)
+        c.state["proxy_error"] = "port_in_use" if getattr(exc, "errno", None) == errno.EADDRINUSE else "cannot_listen"
+        return None
+    return SideServer(uvicorn.Config(build_proxy(c, c.plugins.plugins["usage"]), log_level="warning")), sock
+
+
 def _tls_server(app: FastAPI, s: Settings) -> tuple[SideServer, socket.socket] | None:
     """The direct HTTPS listener. A problem with it (certificate, port in use) never stops the app itself."""
     # The peer address is used as it is: this listener is for direct visits, not for a reverse proxy.
@@ -72,9 +91,8 @@ def _tls_server(app: FastAPI, s: Settings) -> tuple[SideServer, socket.socket] |
     )  # fmt: skip
     try:
         cfg.load()
-        host = s.host.strip("[]") or "0.0.0.0"
-        sock = socket.create_server((host, s.tls_port), family=socket.AF_INET6 if ":" in host else socket.AF_INET)
-    except (OSError, ssl.SSLError) as exc:
+        sock = _listen(s.host, s.tls_port)
+    except (OSError, OverflowError, ssl.SSLError) as exc:
         log.warning("direct HTTPS on port %s is off: %s", s.tls_port, exc)
         return None
     return SideServer(cfg), sock
@@ -94,11 +112,9 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
         if start_background:
             c.plugins.start()
             c.state["prune"] = asyncio.create_task(_prune_loop(c))
-            if settings.proxy_enabled:
-                proxy_app = build_proxy(c, c.plugins.plugins["usage"])
-                cfg = uvicorn.Config(proxy_app, host=settings.proxy_host, port=settings.proxy_port, log_level="warning")
-                proxy_server = SideServer(cfg)
-                c.state["proxy"] = asyncio.create_task(proxy_server.serve())
+            if settings.proxy_enabled and (made := _proxy_server(c)):
+                proxy_server, sock = made
+                c.state["proxy"] = asyncio.create_task(proxy_server.serve(sockets=[sock]))
             if settings.tls_port and (made := _tls_server(app, settings)):
                 tls, sock = made
                 c.state["tls"] = asyncio.create_task(tls.serve(sockets=[sock]))
@@ -220,7 +236,10 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
         p = c.plugins.plugins.get(pid)
         if p is None:
             raise HTTPException(404, "unknown_plugin")
-        body = await request.json()
+        try:
+            body = await request.json()
+        except (ValueError, RecursionError):
+            raise HTTPException(400, "bad_config") from None
         if not isinstance(body, dict):
             raise HTTPException(400, "bad_config")
         clean = {}
@@ -229,15 +248,13 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
                 continue
             v = body[f["key"]]
             t = f.get("type")
-            if t == "json" and (not isinstance(v, (list, dict)) or len(json.dumps(v)) > 100_000):
+            if not fits(f, v) or (t == "json" and len(json.dumps(v)) > 100_000):
                 raise HTTPException(400, f"bad_value:{f['key']}")
             if t == "bool":
                 if isinstance(v, str) and v.strip().lower() in {"false", "0", "no", "off", ""}:
                     v = False
                 elif not isinstance(v, bool):
                     v = bool(v)
-            if t == "number" and (isinstance(v, bool) or not isinstance(v, (int, float))):
-                raise HTTPException(400, f"bad_value:{f['key']}")
             if t in {"text", "textarea"}:
                 v = str(v)[:10000]
             clean[f["key"]] = v
@@ -284,6 +301,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
             "update_repo": info["update_repo"],
             "latest": info["latest"],
             "update_available": info["update_available"],
+            "check_failed": info["check_failed"],
             "update_pending": info["pending"],
             "sponsor_url": info["sponsor_url"],
             "bmc_url": info["bmc_url"],
@@ -336,6 +354,12 @@ async def _prune_loop(c: Context) -> None:
         await asyncio.sleep(3600)
 
 
+def env_value(text: str) -> str:
+    """A value from the settings file as systemd reads it: without the quotes around it."""
+    text = text.strip()
+    return text[1:-1] if len(text) > 1 and text[0] == text[-1] and text[0] in "\"'" else text
+
+
 def admin_cli(argv: list[str]) -> int:
     """Recovery without the web UI (e.g. a lost MFA phone): run as root or the service user on the box.
 
@@ -353,20 +377,31 @@ def admin_cli(argv: list[str]) -> int:
         try:
             for line in env_file.read_text().splitlines():
                 if line.startswith("LAI_DATA_DIR="):
-                    os.environ["LAI_DATA_DIR"] = line.split("=", 1)[1].strip()
-        except OSError:
-            pass
-    db = DB(Settings().db_path)
+                    os.environ["LAI_DATA_DIR"] = env_value(line.split("=", 1)[1])
+        except OSError as exc:
+            print(f"Cannot read {env_file}: {exc.strerror}. Run this as root or as the service user.", file=sys.stderr)
+            return 1
+    path = Settings().db_path
+    if not path.is_file():  # never make an empty one here: the command would then seem to work
+        print(f"No database at {path}. Set LAI_DATA_DIR to the data directory of the app.", file=sys.stderr)
+        return 1
+    db = DB(path)
     if a.action == "list":
         for r in db.all("SELECT username,role,totp_enabled FROM users ORDER BY id"):
             print(f"{r['username']}\t{r['role']}\tMFA {'on' if r['totp_enabled'] else 'off'}")
         return 0
     if not a.user:
         ap.error("USER is required")
-    row = db.one("SELECT id FROM users WHERE username=?", (a.user,))
+    row = find_user(db, a.user)
     if a.action in {"reset-password", "create-admin"}:
         if a.action == "create-admin" and row:
             print("User exists; use reset-password.", file=sys.stderr)
+            return 1
+        if a.action == "create-admin" and not re.match(USERNAME_PATTERN, a.user):
+            print("Not a valid user name (1-64 characters, no spaces or quotes).", file=sys.stderr)
+            return 1
+        if a.action == "reset-password" and not row:
+            print("Unknown user.", file=sys.stderr)
             return 1
         pw = getpass.getpass("New password (min. 10): ")
         if len(pw) < 10 or pw != getpass.getpass("Again: "):
@@ -378,9 +413,6 @@ def admin_cli(argv: list[str]) -> int:
                 (a.user, hash_password(pw), "admin", time.time()),
             )
         else:
-            if not row:
-                print("Unknown user.", file=sys.stderr)
-                return 1
             # Like a reset by an admin: an SSO link made by someone else must not survive it.
             db.execute("UPDATE users SET pw_hash=?, must_change_pw=0, oidc_sub=NULL WHERE id=?", (hash_password(pw), row["id"]))
             db.execute("DELETE FROM sessions WHERE user_id=?", (row["id"],))
@@ -390,7 +422,7 @@ def admin_cli(argv: list[str]) -> int:
             return 1
         db.execute("UPDATE users SET totp_secret=NULL, totp_enabled=0, totp_last=0 WHERE id=?", (row["id"],))
         db.execute("DELETE FROM sessions WHERE user_id=?", (row["id"],))
-    db.audit("cli", f"cli_{a.action.replace('-', '_')}", {"username": a.user})
+    db.audit("cli", f"cli_{a.action.replace('-', '_')}", {"username": row["username"] if row else a.user})
     print("Done.")
     return 0
 

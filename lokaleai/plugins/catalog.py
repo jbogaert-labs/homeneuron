@@ -20,7 +20,7 @@ from ..helper import call as helper_call
 from ..helper import failure_text, value_ok
 from . import Plugin
 from .detect import all_names, listening_ports
-from .services import plugin_for, units_active
+from .services import forget_status, plugin_for, rows_of, units_active
 
 CATALOG_DIR = Path(__file__).resolve().parent.parent / "catalog"
 
@@ -96,16 +96,29 @@ def shown(m: dict, installed: bool, present: dict | None, services: list[dict]) 
     )
 
 
-async def presence(m: dict, ports: set[int], states: dict[str, str] | None = None) -> dict:
+async def answers(c: Context, m: dict, port: int) -> bool:
+    """Whether what listens on this port really is this entry: its health page answers. Any program can use a port."""
+    health = m.get("health") or ""
+    url = health if health.startswith("http") else f"http://127.0.0.1:{port}{health}"
+    try:
+        return 200 <= (await c.http.get(url, timeout=3)).status_code < 300
+    except Exception:  # noqa: BLE001
+        return False
+
+
+async def presence(c: Context, m: dict, ports: set[int], states: dict[str, str] | None = None) -> dict:
     """Is this catalog entry already on the machine (installed some other way)? By unit or port."""
     det = m.get("detect") or {}
     if states is None:
         states = await units_active(set(det.get("units") or []))
     units = {u: states.get(u, "unknown") for u in det.get("units") or []}
     port_hits = [p for p in det.get("ports") or [] if p in ports]
-    running = any(v == "active" for v in units.values()) or bool(port_hits)
+    active = any(v == "active" for v in units.values())
+    if port_hits and not active and m.get("health"):
+        port_hits = [p for p in port_hits if await answers(c, m, p)]
+    running = active or bool(port_hits)
     if m.get("kind") == "adopt" and units:
-        running = any(v == "active" for v in units.values())  # a port alone can be anyone's
+        running = active  # a port alone can be anyone's
     return {"running": running, "units": units, "ports": port_hits}
 
 
@@ -158,6 +171,7 @@ class CatalogPlugin(Plugin):
             "size": "Download",
             "remove_confirm": "Type the id to remove this service. Its container stops.",
             "remove_confirm_native": "Type the id to remove this app. The service and program are removed; models stay.",
+            "update_confirm": "Type the id to update {name}.",
             "update_compose": "Pull newer images and restart (settings and data stay)",
             "keep_current": "empty = keep the current value",
             "recovered": "found back on disk",
@@ -202,6 +216,7 @@ class CatalogPlugin(Plugin):
             "size": "Download",
             "remove_confirm": "Typ de id om deze dienst te verwijderen. De container stopt.",
             "remove_confirm_native": "Typ de id om deze app te verwijderen. Dienst en programma gaan weg; modellen blijven.",
+            "update_confirm": "Typ de id om {name} bij te werken.",
             "update_compose": "Nieuwere images ophalen en herstarten (instellingen en data blijven)",
             "keep_current": "leeg = huidige waarde houden",
             "recovered": "teruggevonden op schijf",
@@ -247,7 +262,7 @@ class CatalogPlugin(Plugin):
             order = sorted(catalog.items(), key=lambda x: (x[0] != "ollama", x[1].get("kind") == "adopt"))
             for cid, m in order:
                 kind = m.get("kind", "compose")
-                present = await presence(m, ports, states) if m.get("detect") else None
+                present = await presence(c, m, ports, states) if m.get("detect") else None
                 if not shown(m, cid in self._installed(c), present, services):
                     continue
                 job = {**jobs[cid], "progress": progress.get(cid)} if cid in jobs else None
@@ -270,12 +285,13 @@ class CatalogPlugin(Plugin):
             kind = m.get("kind", "compose")
             if kind == "adopt":
                 raise HTTPException(400, "not_installable")
-            if body.id in self._installed(c) or (m.get("detect") and (await presence(m, listening_ports()))["running"]):
+            if body.id in self._installed(c) or (m.get("detect") and (await presence(c, m, listening_ports()))["running"]):
                 raise HTTPException(409, "already_installed")
             env = check_env(m, body.env)
             port = env.get(m.get("port_var") or "")
-            if port and int(port) in listening_ports():
-                raise HTTPException(409, f"port_in_use:{port}")
+            used = {int(port)} if port else set((m.get("detect") or {}).get("ports") or []) if kind == "native" else set()
+            if busy := sorted(used & listening_ports()):
+                raise HTTPException(409, f"port_in_use:{busy[0]}")
             jobs = c.state.setdefault("catalog_jobs", {})
             if jobs.get(body.id, {}).get("status") == "running":
                 raise HTTPException(409, "busy")
@@ -295,9 +311,12 @@ class CatalogPlugin(Plugin):
             c.db.audit(user.username, "catalog_configure", {"id": body.id, "keys": sorted(env), "ok": res.get("ok")})
             if not res.get("ok"):
                 raise HTTPException(502, failure_text(res))
-            installed[body.id]["env"] = public_env(m, env, installed[body.id].get("env"))
-            c.db.set_setting("catalog.installed", installed)
-            await self._add_service(c, m, installed[body.id]["env"])
+            # Read again: an install or removal may have finished while the helper was busy.
+            installed = self._installed(c)
+            if entry := installed.get(body.id):
+                entry["env"] = public_env(m, env, entry.get("env"))
+                c.db.set_setting("catalog.installed", installed)
+                await self._add_service(c, m, entry["env"])
             return {"ok": True}
 
         @r.post("/update")
@@ -385,15 +404,20 @@ class CatalogPlugin(Plugin):
         res = await helper_call(c.settings.helper_socket, {"op": "installed"}, timeout=10)
         if not res.get("ok"):
             return
-        installed, cat = self._installed(c), load_catalog()
-        found = [
-            i for i in res.get("ids") or [] if i in cat and i not in installed and jobs.get(i, {}).get("status") != "running"
-        ]
-        for cid in found:
-            installed[cid] = {"at": time.time(), "env": {}, "recovered": True}
-            await self._add_service(c, cat[cid], {})
-        if found:
+        cat = load_catalog()
+        ids = [i for i in res.get("ids") or [] if i in cat and jobs.get(i, {}).get("status") != "running"]
+        for cid in ids:
+            entry = self._installed(c).get(cid)
+            # Known and complete. (Entries found back by older versions have no settings: those are read now.)
+            if entry and (entry.get("env") or not entry.get("recovered") or not cat[cid].get("env")):
+                continue
+            got = await helper_call(c.settings.helper_socket, {"op": "settings", "id": cid}, timeout=10)
+            if not got.get("ok") and entry:
+                continue
+            installed = self._installed(c)
+            installed[cid] = {"at": time.time(), "recovered": True, **(entry or {}), "env": got.get("env") or {}}
             c.db.set_setting("catalog.installed", installed)
+            await self._add_service(c, cat[cid], installed[cid]["env"])
 
     async def _add_service(self, c: Context, m: dict, env: dict) -> None:
         async with setting_lock(c, "plugin.services"):
@@ -401,25 +425,31 @@ class CatalogPlugin(Plugin):
 
     def _add_service_now(self, c: Context, m: dict, env: dict) -> None:
         stored = c.db.get_setting("plugin.services", {}) or {}
-        prev = next((s for s in stored.get("services") or [] if s.get("catalog") == m["id"]), {})
-        services = [s for s in stored.get("services") or [] if s.get("catalog") != m["id"]]
+        prev = next((s for s in rows_of(stored) if s.get("catalog") == m["id"]), {})
+        services = [s for s in rows_of(stored) if s.get("catalog") != m["id"]]
         port = str(env.get(m.get("port_var") or "", ""))
         health = m.get("health") or ""
         if health.startswith("http"):
             url = health
         else:
-            url = f"http://127.0.0.1:{port}{health}" if port and health else ""
+            # Bound to one address: the health page only answers there.
+            bind = str(env.get("BIND") or "")
+            host = "127.0.0.1" if bind in ("", "0.0.0.0") else bind
+            url = f"http://{host}:{port}{health}" if port and health else ""
         name = m["name"].get("en") if isinstance(m.get("name"), dict) else m["id"]
         desc = m.get("description") or {}
         # Empty purpose: the Services page shows the manifest description in the UI language.
         purpose = prev.get("purpose") or ("" if isinstance(desc, dict) else str(desc))
-        services.append({"name": prev.get("name") or name, "url": url, "unit": native_unit(m),
+        kept = {k: prev[k] for k in ("used_by", "edited") if k in prev}
+        services.append({**kept, "name": prev.get("name") or name, "url": url, "unit": native_unit(m),
                          "client": prev.get("client") or name, "catalog": m["id"], "purpose": purpose})  # fmt: skip
         stored["services"] = services
         c.db.set_setting("plugin.services", stored)
+        forget_status(c)
 
     async def _remove_service(self, c: Context, cid: str) -> None:
         async with setting_lock(c, "plugin.services"):
             stored = c.db.get_setting("plugin.services", {}) or {}
-            stored["services"] = [s for s in stored.get("services") or [] if s.get("catalog") != cid]
+            stored["services"] = [s for s in rows_of(stored) if s.get("catalog") != cid]
             c.db.set_setting("plugin.services", stored)
+            forget_status(c)

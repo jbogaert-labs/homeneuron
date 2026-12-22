@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Stand-in for systemd, to run the installer tests in a container: runs only lokale-ai.service, as its own user.
+PIDF=/tmp/fake-lokale-ai.pid
+running() { [[ -s $PIDF ]] && kill -0 "$(cat "$PIDF")" 2>/dev/null; }
+stop() {
+  running && kill "$(cat "$PIDF")" && for _ in $(seq 50); do running || break; sleep 0.1; done
+  rm -f "$PIDF"
+}
+start() {
+  running && return 0
+  local -a env=()
+  while IFS= read -r l; do [[ $l == LAI_*=* ]] && env+=("$l"); done < /etc/lokale-ai.env
+  (cd / && exec setsid env -i PATH="$PATH" INVOCATION_ID=x "${env[@]}" runuser -u lokaleai -- /opt/lokale-ai/current/venv/bin/lokale-ai) \
+    >>/tmp/fake-lokale-ai.log 2>&1 </dev/null &
+  echo $! > "$PIDF"
+}
+act="" unit=""
+for a in "$@"; do case "$a" in -*) ;; *) if [[ -z $act ]]; then act="$a"; elif [[ $a == lokale-ai.service || $a == lokale-ai ]]; then unit=1; fi ;; esac; done
+case "$act" in
+  is-active) [[ -n $unit ]] && running; exit ;;
+  start) [[ -z $unit ]] || start ;;
+  stop) [[ -z $unit ]] || stop ;;
+  restart) [[ -z $unit ]] || { stop; start; } ;;
+  disable) [[ -z $unit || " $* " != *" --now "* ]] || stop ;;
+esac
+exit 0

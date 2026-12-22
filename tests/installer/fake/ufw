@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Just enough of ufw for the installer tests: always active, rules in a text file ($FAKE_UFW_RULES)."""
+
+import os
+import re
+import sys
+
+PATH = os.environ.get("FAKE_UFW_RULES", "/tmp/lokale-ai-ufw-rules")
+rules = open(PATH).read().splitlines() if os.path.exists(PATH) else []  # "port|source|comment"
+a = sys.argv[1:]
+
+
+def row(rule: str, action: str) -> str:
+    port, src, comment = rule.split("|")
+    return f"{port + '/tcp':<26} {action:<11} {'Anywhere' if src == 'any' else src:<26}" + (f" # {comment}" if comment else "")
+
+
+if a == ["status"]:
+    print("Status: active\n\nTo                         Action      From\n--                         ------      ----")
+    print("\n".join(row(r, "ALLOW") for r in rules))
+elif a == ["status", "numbered"]:
+    print("Status: active\n\n     To                         Action      From\n     --                         ------      ----")
+    print("\n".join(f"[{i:>2}] {row(r, 'ALLOW IN')}" for i, r in enumerate(rules, 1)))
+elif a[:2] == ["--force", "delete"]:
+    del rules[int(a[2]) - 1]
+elif m := re.fullmatch(r"allow proto tcp from (\S+) to any port (\d+)(?: comment (\S+))?", " ".join(a)):
+    rules.append(f"{m[2]}|{m[1]}|{m[3] or ''}")
+else:
+    sys.exit(f"fake ufw: {a}")
+open(PATH, "w").write("\n".join(rules))

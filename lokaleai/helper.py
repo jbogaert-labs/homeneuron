@@ -10,6 +10,8 @@ unix socket (group lokaleai, mode 0660). The helper only knows a fixed set of op
 * script   run install/update/uninstall.sh of a native catalog entry (e.g. Ollama)
 * configure change the variables of an installed stack (secrets stay unless replaced) and recreate it
 * uninstall stop and remove such a stack (volumes are kept unless purge is set)
+* settings  the variables of an installed stack (for secrets only whether they are set)
+* units     which units may be started and stopped, and the protected words
 * progress  how far the running installs are (last line of output and percentage)
 
 Every request is logged to stdout (journal).
@@ -53,6 +55,7 @@ UNIT_ALLOW_FILE = os.environ.get("LAI_HELPER_UNIT_ALLOW", "/etc/lokale-ai/units.
 PROTECTED_FILE = os.environ.get("LAI_HELPER_PROTECTED", "/etc/lokale-ai/protected")
 PROTECTED_FALLBACK = ("pentest", "orchestrator", "aiverslag", "ai-verslag")
 UNIT_ACTIONS = {"start", "stop", "restart", "status"}
+MAX_REPLY = 1024 * 1024  # longest answer on the socket
 COMPOSE_ACTIONS = {"up", "stop", "restart", "down", "ps", "pull"}
 
 
@@ -120,10 +123,10 @@ def unit_protected(cfg: Config, unit: str) -> bool:
     return any(w and w in unit.lower() for w in words)
 
 
-def _run(cmd: list[str], timeout: int = 120, cwd: Path | None = None) -> dict:
+def _run(cmd: list[str], timeout: int = 120, cwd: Path | None = None, keep: int = 4000) -> dict:
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=cwd)
-        return {"ok": p.returncode == 0, "code": p.returncode, "out": (p.stdout + p.stderr)[-4000:]}
+        return {"ok": p.returncode == 0, "code": p.returncode, "out": (p.stdout + p.stderr)[-keep:]}
     except subprocess.TimeoutExpired:
         return {"ok": False, "code": -1, "out": "timeout"}
     except OSError as exc:
@@ -190,7 +193,15 @@ def _compose(cfg: Config, sid: str, *args: str, timeout: int = 600) -> dict:
     cmd = [cfg.docker, "compose", "-p", f"lai-{sid}", "-f", str(d / "compose.yml"), "--env-file", str(d / ".env"), *args]
     if args[0] in ("up", "pull"):  # these can download
         return _run_live(sid, cmd, timeout, cwd=d)
-    return _run(cmd, timeout=timeout, cwd=d)
+    # The state of a stack is one JSON line per container: cut short, it cannot be read.
+    return _run(cmd, timeout=timeout, cwd=d, keep=MAX_REPLY // 4 if args[0] == "ps" else 4000)
+
+
+def _has_volumes(cfg: Config, sid: str) -> bool:
+    """Whether Docker volumes of this stack exist (e.g. kept by an earlier removal). True when that is unknown."""
+    label = f"label=com.docker.compose.project=lai-{sid}"
+    res = _run([cfg.docker, "volume", "ls", "-q", "--filter", label], timeout=30)
+    return not res["ok"] or bool(res["out"].strip())
 
 
 COMPOSE_FILES = ("compose.yml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml")
@@ -288,6 +299,9 @@ def handle(cfg: Config, req: dict) -> dict:
         if unit_protected(cfg, unit):
             return {"ok": False, "error": "protected"}
         return _run([cfg.systemctl, action, "--", unit], timeout=120)
+    if op == "units":
+        words = _lines(cfg.protected_file) if cfg.protected_file.is_file() else set(PROTECTED_FALLBACK)
+        return {"ok": True, "allow": sorted(_lines(cfg.unit_allow) | catalog_units(cfg)), "protected": sorted(words)}
     if op == "progress":
         return {"ok": True, "jobs": {sid: dict(job) for sid, job in list(JOBS.items())}}
     if op == "installed":
@@ -297,6 +311,13 @@ def handle(cfg: Config, req: dict) -> dict:
     sid = str(req.get("id", ""))
     if not ID_RE.fullmatch(sid):
         return {"ok": False, "error": "bad_id"}
+    if op == "settings":
+        if not (cfg.services / sid / "compose.yml").exists():
+            return {"ok": False, "error": "not_installed"}
+        have = _read_env(cfg.services / sid / ".env")
+        env = {v["key"]: bool(have[v["key"]]) if v.get("secret") else have[v["key"]]
+               for v in _manifest(cfg, sid).get("env", []) if v["key"] in have}  # fmt: skip
+        return {"ok": True, "env": env}
     if op == "update":
         # Newer images for an installed stack: pull, then recreate.
         if not (cfg.services / sid / "compose.yml").exists():
@@ -320,7 +341,7 @@ def handle(cfg: Config, req: dict) -> dict:
         if m.get("protected") and action != "ps":
             return {"ok": False, "error": "protected"}
         if action in {"up", "stop", "restart", "ps"} and d.is_absolute() and any((d / f).exists() for f in COMPOSE_FILES):
-            return _run([cfg.docker, "compose", *args], timeout=600, cwd=d)
+            return _run([cfg.docker, "compose", *args], timeout=600, cwd=d, keep=MAX_REPLY // 4 if action == "ps" else 4000)
         return {"ok": False, "error": "refused"}
     if op == "script":
         # Native install/update/uninstall with a script shipped in the catalog (e.g. Ollama).
@@ -347,12 +368,14 @@ def handle(cfg: Config, req: dict) -> dict:
         env, err = _build_env(manifest, req.get("env") or {}, {})
         if err:
             return {"ok": False, "error": err}
+        kept = _has_volumes(cfg, sid)
         dst.mkdir(parents=True, mode=0o750)
         shutil.copy2(src / "compose.yml", dst / "compose.yml")
         _write_env(dst / ".env", env)
         res = _compose(cfg, sid, "up", "-d", timeout=1800)
         if not res["ok"]:
-            _compose(cfg, sid, "down", "-v", timeout=300)
+            # Volumes that were there before (data kept by an earlier removal) stay.
+            _compose(cfg, sid, "down", *([] if kept else ["-v"]), timeout=300)
             shutil.rmtree(dst, ignore_errors=True)
         return res
     if op == "configure":
@@ -407,6 +430,7 @@ def make_server(cfg: Config) -> socketserver.UnixStreamServer:
                 print(json.dumps({"req": "refused peer"}), flush=True)
                 self.wfile.write(b'{"ok": false, "error": "refused"}\n')
                 return
+            req = None
             try:
                 req = json.loads(self.rfile.readline(65536) or b"{}")
                 res = handle(cfg, req) if isinstance(req, dict) else {"ok": False, "error": "bad_request"}
@@ -463,7 +487,7 @@ async def call(socket_path: str, req: dict, timeout: float = 1900) -> dict:
     import asyncio
 
     try:
-        reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(socket_path), 5)
+        reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(socket_path, limit=MAX_REPLY), 5)
     except (TimeoutError, OSError):
         return {"ok": False, "error": "helper_unavailable"}
     try:

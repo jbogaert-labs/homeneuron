@@ -77,6 +77,41 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   await p.waitForTimeout(800);
   const left = await p.$$eval('[data-unload]', (bs) => bs.map((b) => b.dataset.unload));
   if (left.includes(target)) errs.push('model still listed after unload');
+
+  // Edit form of a service: Cancel closes it. The download button works again after a download was started.
+  await p.goto(BASE + '/#/p/services');
+  await p.click('button[data-e]');
+  await p.click('form [data-x]');
+  if (await p.$('#s form')) errs.push('cancel does not close the edit form');
+  await p.goto(BASE + '/#/p/models');
+  await p.fill('#pull input', 'smoke:1b');
+  await p.click('#pull .primary');
+  await p.waitForTimeout(1500);
+  if (await p.isDisabled('#pull .primary')) errs.push('download button stays off');
+  // The Load list has names, "always" is a word, also when the model library is off.
+  const enabled = (on) => p.evaluate((x) => fetch('/api/plugins/models/enabled', { method: 'POST', headers: { 'X-LAI': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: x }) }), on);
+  await enabled(false);
+  await p.goto(BASE + '/#/p/ollama');
+  await p.waitForSelector('#load select[name=m]');
+  if (!(await p.$$('#load select[name=m] option')).length) errs.push('empty Load list');
+  if ((await p.textContent('#load')).includes('-1')) errs.push('-1 shown as a choice');
+  await enabled(true);
+  // Address changed while the first answer is on its way: no script error.
+  await p.route('**/api/auth/status', async (r) => { await new Promise((ok) => setTimeout(ok, 600)); await r.continue(); });
+  await p.goto(BASE + '/?again');
+  await p.evaluate(() => { location.hash = '#/about'; });
+  await p.waitForSelector('#main .stats');
+  await p.unroute('**/api/auth/status');
+  // Stuck at the code: another account can be used.
+  await p.click('#logout');
+  await p.waitForSelector('input[name=u]');
+  await p.fill('input[name=u]', 'admin');
+  await p.fill('input[name=p]', 'een-nieuw-wachtwoord');
+  await p.click('button.primary');
+  await p.waitForSelector('#other');
+  if (SHOTS) await p.screenshot({ path: `${SHOTS}/mfa.png`, fullPage: true });
+  await p.click('#other');
+  await p.waitForSelector('input[name=u]');
   await b.close();
   if (errs.length) { console.error('UI errors:', errs); process.exit(1); }
   console.log('UI smoke OK');

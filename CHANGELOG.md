@@ -2,8 +2,34 @@
 
 ## Unreleased
 
+### Added
+- The Services page only shows Start, Restart and Stop for units that the app may control, and explains how to add the others.
+- "Use another account" on the two-factor screen.
+- Unknown or unreadable states are named instead of guessed: a failed check for updates, a metering proxy that does not run, an authenticator secret that no longer matches `LAI_SECRET_KEY`, tokens that were not measured.
+- `LAI_RETENTION_DAYS=0` keeps usage and charts for ever.
+- The Dutch installation guide has the full table of settings.
+
+### Changed
+- `--no-firewall` and `--allow-from` are stored (`LAI_FIREWALL`, `LAI_ALLOW_FROM`), and later updates keep the choice.
+- `--rollback` restores the database that belongs to the previous version and first makes a backup of the current one, so it can be undone.
+- `--uninstall --purge` also deletes the stored settings of catalog services that no longer have containers.
+- User names are no longer case-sensitive when you log in.
+
 ### Fixed
+- Installer: a failed update restores the previous version together with its settings, database and units; a failed first install leaves nothing behind. A port that is in use is refused before anything changes.
+- Updates: an interrupted update no longer blocks the next one, and "up to date" is only shown when the newest version is known.
+- Services: rows that were added or edited by hand, and services that are only down for a moment, are no longer removed. Renamed services do not come back twice, and changes show at once.
+- Catalog: a failed reinstall keeps existing data, a port that another program uses no longer counts as an installed service, and what you typed survives a refresh of the page.
+- Metering proxy: a port that is in use no longer stops the app. Failed, aborted and very large requests are counted, and so are apps that call Ollama directly next to the proxy.
+- Usage: a slow or very long Ollama log no longer loses requests.
+- Ollama: embedding models can be loaded, the Load list also works without the Model library plugin, and a connection error gives a clear message.
+- Models: finished downloads leave the list, "Download anyway" is available after a size check, and free space is not shown when it cannot be measured.
+- Plugin settings with a wrong structure are refused instead of breaking a page, also when they were stored by an older version.
+- The command line tool names a missing database or unreadable settings file instead of creating an empty database.
 - A stylesheet that a reverse proxy adds to the page (nginx `sub_filter`) works again. Since 0.6.0 the page was compressed, which kept the proxy from changing it.
+
+### Security
+- Hardening of the installer and the plugin system.
 
 ## 0.7.0
 

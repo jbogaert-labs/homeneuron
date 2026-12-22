@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import time
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -20,6 +21,13 @@ async def ollama_get(c: Context, path: str) -> dict:
     r = await c.http.get(c.settings.ollama_url.rstrip("/") + path, timeout=10)
     r.raise_for_status()
     return r.json()
+
+
+async def ollama_post(c: Context, path: str, body: dict, timeout: float) -> httpx.Response:
+    try:
+        return await c.http.post(c.settings.ollama_url.rstrip("/") + path, json=body, timeout=timeout)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "ollama_error:" + type(exc).__name__) from exc
 
 
 def last_clients(c: Context, model: str, since_s: int = 7 * 86400) -> list[str]:
@@ -66,6 +74,7 @@ class OllamaPlugin(Plugin):
             "unreachable": "Ollama is not reachable",
             "history": "Loaded models over time (VRAM, GB)",
             "forever": "until Ollama restarts",
+            "no_models": "No models downloaded yet.",
         },
         "nl": {
             "loaded": "Geladen modellen",
@@ -81,6 +90,7 @@ class OllamaPlugin(Plugin):
             "unreachable": "Ollama is niet bereikbaar",
             "history": "Geladen modellen in de tijd (VRAM, GB)",
             "forever": "tot Ollama herstart",
+            "no_models": "Nog geen modellen gedownload.",
         },
     }
 
@@ -122,6 +132,15 @@ class OllamaPlugin(Plugin):
                 )
             return {"reachable": True, "version": version, "models": models}
 
+        @r.get("/models")
+        async def names(_: User = Depends(require_admin), c: Context = Depends(ctx)):
+            """Names for the Load list: also there when the Model library plugin is off."""
+            try:
+                tags = await ollama_get(c, "/api/tags")
+            except Exception as exc:  # noqa: BLE001
+                raise HTTPException(502, "ollama_error:" + type(exc).__name__) from exc
+            return {"models": sorted(m["name"] for m in tags.get("models") or [] if m.get("name"))}
+
         @r.get("/history")
         def history(hours: Hours = 24, _: User = Depends(current_user), c: Context = Depends(ctx)):
             now = time.time()
@@ -133,12 +152,11 @@ class OllamaPlugin(Plugin):
 
             if not MODEL_RE.match(body.model):
                 raise HTTPException(400, "bad_model_name")
-            res = await c.http.post(
-                c.settings.ollama_url.rstrip("/") + "/api/generate",
-                # Ollama wants -1 as a number ("-1" as text has no unit and is refused).
-                json={"model": body.model, "keep_alive": -1 if body.keep_alive == "-1" else body.keep_alive, "stream": False},
-                timeout=300,
-            )
+            # Ollama wants -1 as a number ("-1" as text has no unit and is refused).
+            req = {"model": body.model, "keep_alive": -1 if body.keep_alive == "-1" else body.keep_alive}
+            res = await ollama_post(c, "/api/generate", {**req, "stream": False}, 300)
+            if res.status_code == 400 and "does not support generate" in res.text:  # an embedding model
+                res = await ollama_post(c, "/api/embed", {**req, "input": "."}, 300)
             c.db.audit(user.username, "model_load", {"model": body.model, "status": res.status_code})
             if res.status_code != 200:
                 raise HTTPException(502, "ollama_error:" + res.text[:300])
@@ -148,11 +166,7 @@ class OllamaPlugin(Plugin):
         async def unload(body: UnloadIn, user: User = Depends(require_admin), c: Context = Depends(ctx)):
             if body.confirm.strip() != body.model:
                 raise HTTPException(400, "confirm_mismatch")
-            res = await c.http.post(
-                c.settings.ollama_url.rstrip("/") + "/api/generate",
-                json={"model": body.model, "keep_alive": 0, "stream": False},
-                timeout=60,
-            )
+            res = await ollama_post(c, "/api/generate", {"model": body.model, "keep_alive": 0, "stream": False}, 60)
             c.db.audit(user.username, "model_unload", {"model": body.model, "status": res.status_code})
             if res.status_code != 200:
                 raise HTTPException(502, "ollama_error:" + res.text[:300])

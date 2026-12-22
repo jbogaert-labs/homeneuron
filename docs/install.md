@@ -43,7 +43,9 @@ password is written to `/root/lokale-ai-admin.txt`; the last lines of the instal
 how to read it. After the first login you choose your own password, then scan a QR code to set up two-factor
 authentication. Delete the file after that. The first administrator is called `admin`; `--admin-user NAME` picks another name. Settings live in `/etc/lokale-ai.env` (see [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
 
-Roll back to the previous version (database included): `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`.
+Roll back to the previous version: `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`. The database goes back to
+the backup that belongs to that version. What changed since then is kept in a backup too, so running `--rollback` again
+returns to where you were. When an update fails, the old version, its settings and its database come back by themselves.
 
 The installer speaks English or Dutch: it follows `LAI_LANG` or the system locale (`nl_*` gives Dutch), and `--lang en|nl` picks one, also for the one-line install (`sudo bash -s -- --lang nl`).
 Settings without editing the file: `--set LAI_PUBLIC_URL=https://...` (repeatable).
@@ -69,7 +71,8 @@ sudo /opt/lokale-ai/current/deploy/install.sh --uninstall          # keeps the d
 sudo /opt/lokale-ai/current/deploy/install.sh --uninstall --purge  # deletes them too
 ```
 
-Services that you installed on the Plugins page keep running; remove those there first if you no longer need them.
+`--purge` also deletes the settings and keys of services from the Plugins page that no longer have containers. Services
+that you installed there and that still exist keep running and keep their settings; remove those there first if you no longer need them.
 Docker: `docker rm -f lokale-ai`, and `docker volume rm lokale-ai` to delete the data.
 
 ## Troubleshooting
@@ -80,6 +83,7 @@ Docker: `docker rm -f lokale-ai`, and `docker volume rm lokale-ai` to delete the
 | "Port 8095 is in use" | See what uses it with `ss -ltnp`, or install with `--port 8195` |
 | It works on the server, not from another computer | A firewall. With ufw active the installer opens the port for private networks; `--allow-from 192.168.1.0/24` sets who may reach it. Open TCP 8095 (and 8096) yourself in any other firewall |
 | Ollama is not reachable | `systemctl status ollama`. Does it run elsewhere? Set `LAI_OLLAMA_URL` in `/etc/lokale-ai.env` and run `systemctl restart lokale-ai` |
+| Token counts are missing, or "the metering proxy does not run" | The Usage page names the reason: usually another program uses port 11435. Choose another one with `LAI_PROXY_PORT` and restart |
 | No GPU data | `nvidia-smi` must work on the server itself; in an LXC the NVIDIA devices have to be passed through |
 | "The disk is full" | Remove models you do not use, or free up space elsewhere. `/healthz` reports `"disk": "full"` until there is room again |
 | Cannot log in, lost the authenticator | See [Lost MFA or password](#lost-mfa-or-password) |
@@ -139,7 +143,8 @@ on the network can claim the admin account first.
 | `LAI_HOST` / `LAI_PORT` | `0.0.0.0` / `8095` | Web interface address and port |
 | `LAI_TLS_PORT` | set by the installer (`LAI_PORT` + 1) | Direct HTTPS address next to `LAI_PORT`; `0` = off |
 | `LAI_TLS_CERT` / `LAI_TLS_KEY` | `/etc/lokale-ai/tls/cert.pem` / `key.pem` | Your own certificate for that address (readable for the `lokaleai` group) |
-| `LAI_DATA_DIR` | `/var/lib/lokale-ai` | Database (backups: `/var/lib/lokale-ai-backups`, update log: `/var/lib/lokale-ai-update`) |
+| `LAI_FIREWALL` / `LAI_ALLOW_FROM` | set by the installer | Whether the installer manages the ufw rules (`1`/`0`), and for which networks. `--no-firewall` and `--allow-from` change them; later updates keep the choice |
+| `LAI_DATA_DIR` | `/var/lib/lokale-ai` | Data directory, for Docker and development. An installation made by the installer always uses the default (backups: `/var/lib/lokale-ai-backups`, update log: `/var/lib/lokale-ai-update`) |
 | `LAI_OLLAMA_URL` | `http://127.0.0.1:11434` | The Ollama to manage |
 | `LAI_OLLAMA_MODELS_DIR` | auto | Model folder, for the free-disk check |
 | `LAI_OLLAMA_LOG_CMD` | `journalctl -u ollama -o cat --no-pager` | Where Ollama's request log is read (`true` = off) |
@@ -148,7 +153,7 @@ on the network can claim the admin account first.
 | `LAI_PROXY_HOST` | `127.0.0.1` | Metering proxy address (`0.0.0.0` = the whole network) |
 | `LAI_PROXY_KEY` | empty | Key the proxy requires (`Authorization: Bearer <key>` or `X-LAI-Proxy-Key`) |
 | `LAI_PROXY_ALLOW_MANAGE` | `0` | Allow pull/delete/create through the proxy |
-| `LAI_RETENTION_DAYS` | `30` | How long usage and charts are kept |
+| `LAI_RETENTION_DAYS` | `30` | How many days usage and charts are kept; `0` = for ever |
 | `LAI_SESSION_HOURS` | `12` | Login session length |
 | `LAI_SECURE_COOKIES` | on when `LAI_PUBLIC_URL` is https | Cookies only over HTTPS |
 | `LAI_HSTS` | `0` | HSTS header from the app itself |
@@ -181,7 +186,8 @@ The root helper only starts, stops and restarts the units listed one per line in
 managed), plus the units of the shipped catalog such as `ollama.service`. System units (network, SSH,
 firewall, VPN, storage, …) are always refused, and so is any unit whose name contains a word from
 `/etc/lokale-ai/protected` (empty on a new install; one word per line). To manage a new service from the
-web app, add its unit to `units.allow` as root.
+web app, add its unit to `units.allow` as root and reload the page. The Services page shows no buttons for a unit that is
+not on the list, and names it below the table.
 
 ## Plugins
 

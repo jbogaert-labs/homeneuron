@@ -45,7 +45,9 @@ je het leest. Na de eerste aanmelding kies je een eigen wachtwoord en scan je ee
 tweestapsverificatie. Wis het bestand daarna. De eerste beheerder heet `admin`; met `--admin-user NAAM` kies je een andere naam. Instellingen
 staan in `/etc/lokale-ai.env` (zie [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
 
-Terug naar de vorige versie (met database): `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`.
+Terug naar de vorige versie: `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`. De database gaat terug naar de
+back-up die bij die versie hoort. Wat sindsdien veranderde, wordt ook geback-upt: nog eens `--rollback` brengt je terug
+waar je was. Mislukt een update, dan komen de oude versie, haar instellingen en haar database vanzelf terug.
 
 De installer spreekt Nederlands of Engels: hij volgt `LAI_LANG` of de systeemtaal (`nl_*` geeft Nederlands), en `--lang en|nl` kiest er een, ook bij de installatie in één regel (`sudo bash -s -- --lang nl`).
 Instellingen zonder het bestand te bewerken: `--set LAI_PUBLIC_URL=https://...` (meermaals te gebruiken).
@@ -72,7 +74,8 @@ sudo /opt/lokale-ai/current/deploy/install.sh --uninstall          # gegevens en
 sudo /opt/lokale-ai/current/deploy/install.sh --uninstall --purge  # wist ze ook
 ```
 
-Diensten die je op de pagina Plugins installeerde, blijven draaien; verwijder ze daar eerst als je ze niet meer nodig
+`--purge` wist ook de instellingen en sleutels van diensten uit de pagina Plugins die geen containers meer hebben. Diensten
+die je daar installeerde en die nog bestaan, blijven draaien en houden hun instellingen; verwijder ze daar eerst als je ze niet meer nodig
 hebt. Docker: `docker rm -f lokale-ai`, en `docker volume rm lokale-ai` om de gegevens te wissen.
 
 ## Problemen oplossen
@@ -83,6 +86,7 @@ hebt. Docker: `docker rm -f lokale-ai`, en `docker volume rm lokale-ai` om de ge
 | "Poort 8095 is in gebruik" | Kijk met `ss -ltnp` wie hem gebruikt, of installeer met `--port 8195` |
 | Het werkt op de server, niet vanaf een andere computer | Een firewall. Staat ufw aan, dan opent de installer de poort voor privénetwerken; `--allow-from 192.168.1.0/24` bepaalt wie erbij mag. Open TCP 8095 (en 8096) zelf in een andere firewall |
 | Ollama is niet bereikbaar | `systemctl status ollama`. Draait die elders? Stel `LAI_OLLAMA_URL` in `/etc/lokale-ai.env` in en voer `systemctl restart lokale-ai` uit |
+| Er zijn geen tokens, of "de meetproxy draait niet" | De pagina Gebruik noemt de reden: meestal gebruikt een ander programma poort 11435. Kies een andere met `LAI_PROXY_PORT` en herstart |
 | Geen GPU-gegevens | `nvidia-smi` moet op de server zelf werken; in een LXC moeten de NVIDIA-apparaten doorgegeven zijn |
 | "De schijf is vol" | Verwijder modellen die je niet gebruikt of maak elders plaats. `/healthz` meldt `"disk": "full"` tot er weer plaats is |
 | Aanmelden lukt niet, authenticator kwijt | Zie [MFA of wachtwoord kwijt](#mfa-of-wachtwoord-kwijt) |
@@ -137,17 +141,39 @@ Zonder `LAI_ADMIN_USER`/`LAI_ADMIN_PASSWORD` vraagt de eerste pagina een eenmali
 staat in de log (`docker logs lokale-ai`) en in `setup-token` in de datamap, zodat niemand anders op het
 netwerk eerst het beheerdersaccount kan claimen.
 
-## Instellingen
+## Instellingen (`/etc/lokale-ai.env`)
 
-Alle variabelen staan in de tabel in de [Engelse versie](install.md#settings-etclokale-aienv); de
-belangrijkste nieuwe: `LAI_PROXY_HOST`, `LAI_PROXY_ALLOW_MANAGE`, `LAI_FORWARDED_ALLOW_IPS`,
-`LAI_ISSUE_REPO`, `LAI_SPONSOR_URL`/`LAI_BMC_URL` (`off` = verborgen), `LAI_SESSION_HOURS`. `LAI_UPDATE_REPO=off` zet de
-updatecheck uit. Nieuw in 0.5.0: `LAI_SECRET_KEY` (verzegelt de MFA-sleutels in de database, de installer maakt hem),
-`LAI_OIDC_TRUST_MFA=1` (SSO-login slaat de eigen MFA over, alleen als je identiteitsprovider MFA afdwingt),
-`LAI_PROXY_KEY` en `LAI_FORWARDED_ALLOW_IPS` = het adres van je reverse proxy (`*` wordt genegeerd). Nieuw in 0.5.1: `LAI_TLS_PORT` (rechtstreeks
-https-adres, de installer kiest `LAI_PORT` + 1, `0` = uit), `LAI_TLS_CERT`/`LAI_TLS_KEY` (je eigen certificaat
-daarvoor) en `LAI_SECRET_KEY_OLD` (oude sleutel, één herstart lang, als je `LAI_SECRET_KEY` wijzigt). SSO werkt
-alleen als `LAI_PUBLIC_URL` gezet is.
+| Variabele | Standaard | Wat het doet |
+|---|---|---|
+| `LAI_HOST` / `LAI_PORT` | `0.0.0.0` / `8095` | Adres en poort van de webinterface |
+| `LAI_TLS_PORT` | gezet door de installer (`LAI_PORT` + 1) | Rechtstreeks https-adres naast `LAI_PORT`; `0` = uit |
+| `LAI_TLS_CERT` / `LAI_TLS_KEY` | `/etc/lokale-ai/tls/cert.pem` / `key.pem` | Je eigen certificaat voor dat adres (leesbaar voor de groep `lokaleai`) |
+| `LAI_FIREWALL` / `LAI_ALLOW_FROM` | gezet door de installer | Of de installer de ufw-regels beheert (`1`/`0`), en voor welke netwerken. `--no-firewall` en `--allow-from` wijzigen ze; latere updates houden de keuze |
+| `LAI_DATA_DIR` | `/var/lib/lokale-ai` | Datamap, voor Docker en ontwikkeling. Een installatie met de installer gebruikt altijd de standaard (back-ups: `/var/lib/lokale-ai-backups`, updatelog: `/var/lib/lokale-ai-update`) |
+| `LAI_OLLAMA_URL` | `http://127.0.0.1:11434` | De Ollama die je beheert |
+| `LAI_OLLAMA_MODELS_DIR` | automatisch | Modelmap, voor de controle van de vrije schijfruimte |
+| `LAI_OLLAMA_LOG_CMD` | `journalctl -u ollama -o cat --no-pager` | Waar de requestlog van Ollama gelezen wordt (`true` = uit) |
+| `LAI_NVIDIA_SMI` | `nvidia-smi` | Commando voor GPU-gegevens |
+| `LAI_PROXY_ENABLED` / `LAI_PROXY_PORT` | `0` / `11435` | Meetproxy |
+| `LAI_PROXY_HOST` | `127.0.0.1` | Adres van de meetproxy (`0.0.0.0` = het hele netwerk) |
+| `LAI_PROXY_KEY` | leeg | Sleutel die de proxy vraagt (`Authorization: Bearer <sleutel>` of `X-LAI-Proxy-Key`) |
+| `LAI_PROXY_ALLOW_MANAGE` | `0` | Pull/delete/create via de proxy toelaten |
+| `LAI_RETENTION_DAYS` | `30` | Hoeveel dagen gebruik en grafieken bewaard blijven; `0` = voor altijd |
+| `LAI_SESSION_HOURS` | `12` | Duur van een aanmelding |
+| `LAI_SECURE_COOKIES` | aan als `LAI_PUBLIC_URL` https is | Cookies alleen over HTTPS |
+| `LAI_HSTS` | `0` | HSTS-header van de app zelf |
+| `LAI_PUBLIC_URL` | leeg | Publiek adres (verplicht voor SSO) |
+| `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies waarvan `X-Forwarded-For` vertrouwd wordt. Zet hier het adres van je proxy, anders delen alle gebruikers zijn adres voor de aanmeldlimieten. `*` en heel brede netwerken worden genegeerd |
+| `LAI_SECRET_KEY` | gemaakt door de installer | Verzegelt de MFA-sleutels in de database; bewaar hem samen met de instellingen. Leeg: een sleutelbestand `secret.key` in de datamap. Wijzigen: zet de oude waarde in `LAI_SECRET_KEY_OLD`, herstart één keer, haal die regel weg |
+| `LAI_OIDC_TRUST_MFA` | `0` | `1` = een SSO-login slaat de eigen MFA van de app over (alleen als de identiteitsprovider MFA afdwingt) |
+| `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | leeg / `SSO` | Optionele SSO |
+| `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Bron van de releases; `off` = geen updatecontrole |
+| `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Waar "Melden op GitHub" een issue opent |
+| `LAI_MANAGED_BY` | leeg (`docker` in de image) | `clusterforge` / `docker`: geen zelfupdate |
+| `LAI_SPONSOR_URL` / `LAI_BMC_URL` | de pagina's van het project | Sponsorknoppen (`off` = verborgen) |
+| `LAI_ALLOW_EXTERNAL_PLUGINS` | `0` | Plugin-zips laten installeren |
+| `LAI_ADMIN_USER` / `LAI_ADMIN_PASSWORD` | leeg | Eerste beheerder zolang er geen gebruikers zijn |
+| `LAI_HELPER_SOCKET` | `/run/lokale-ai-helper/helper.sock` | Socket van de root-helper |
 
 ### Als de reverse proxy plat ligt
 
@@ -165,7 +191,8 @@ De root-helper start, stopt en herstart alleen de units in
 de app al beheerde) en de units uit de meegeleverde catalogus zoals `ollama.service`. Systeemunits (netwerk,
 SSH, firewall, VPN, opslag, …) worden altijd geweigerd, net als elke unit met een woord uit
 `/etc/lokale-ai/protected` in de naam (leeg bij een nieuwe installatie; één woord per regel). Wil je een nieuwe dienst
-vanuit de webapp beheren, zet zijn unit dan als root in `units.allow`.
+vanuit de webapp beheren, zet zijn unit dan als root in `units.allow` en laad de pagina opnieuw. De pagina Diensten
+toont geen knoppen voor een unit die niet op de lijst staat, en noemt hem onder de tabel.
 
 ## Plugins
 
