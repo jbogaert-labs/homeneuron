@@ -44,6 +44,17 @@ MAX_PLUGIN_ZIP = 25 * 1024 * 1024
 SANDBOX_DROPIN = Path("/etc/systemd/system/lokale-ai.service.d/10-container.conf")
 
 
+class PageGZip(GZipMiddleware):
+    """Compress everything but the page itself: a reverse proxy that adds a stylesheet to the HTML
+    (nginx sub_filter) can only do that in plain text. The page is about 1 kB, so this costs nothing."""
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] == "http" and scope["path"] in ("/", "/index.html"):
+            await self.app(scope, receive, send)
+        else:
+            await super().__call__(scope, receive, send)
+
+
 class SideServer(uvicorn.Server):
     """An extra listener inside the app: the main server handles the signals and stops this one."""
 
@@ -170,7 +181,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
         return resp
 
     # Text files and JSON travel at about a third of their size (first visit 128 -> 37 kB).
-    app.add_middleware(GZipMiddleware, minimum_size=1000)
+    app.add_middleware(PageGZip, minimum_size=1000)
 
     app.include_router(auth_router)
     app.include_router(users_router)
