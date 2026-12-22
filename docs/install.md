@@ -25,8 +25,8 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
 It downloads the latest release, checks the checksum and runs the installer (options such as
-`--port 8095` or `--version 0.6.0` go after `sudo bash -s --`). Logged in as root on a system without `sudo` or
-`curl`: run `apt install curl` first and leave out `sudo`.
+`--port 8095` or `--version 0.6.0` go after `sudo bash -s --`). On a minimal Debian: `apt install curl` first; as
+root, leave out `sudo`.
 
 ### Offline bundle
 
@@ -41,7 +41,7 @@ sudo ./deploy/install.sh            # add --port 8095 to change the port
 The bundle contains all Python wheels, so no internet access is needed on the box. The first admin
 password is written to `/root/lokale-ai-admin.txt`; the last lines of the installer show the address to open and
 how to read it. After the first login you choose your own password, then scan a QR code to set up two-factor
-authentication. Delete the file after that. A new install asks for the admin name (`--admin-user NAME` sets it without asking; without a terminal it is `admin`). Settings live in `/etc/lokale-ai.env` (see [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
+authentication. Delete the file after that. The first administrator is called `admin`; `--admin-user NAME` picks another name. Settings live in `/etc/lokale-ai.env` (see [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
 
 Roll back to the previous version (database included): `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`.
 

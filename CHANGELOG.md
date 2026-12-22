@@ -24,11 +24,13 @@
 - Phones: one top bar with a menu, a card per table row, larger fields and buttons, charts at their real width.
 - Speed: charts no longer hold up the rest of the app, pages are compressed, and far fewer programs are started in the background. The database takes less space.
 - Docker: starts on machines without an NVIDIA card. The GPU part of the Compose file is a comment now.
+- The installer no longer asks for the name of the first administrator: it is `admin`, or the name after `--admin-user`.
 - Installer options are `--uninstall` and `--rollback`. The old names keep working.
 - The "Buy me a coffee" link is shown again. `LAI_BMC_URL=off` and `LAI_SPONSOR_URL=off` hide the links.
 - An account created by an administrator chooses its own password at the first login.
 
 ### Fixed
+- The one-line installation no longer waits two minutes for an answer that could not arrive.
 - Setting up two-factor authentication no longer starts over after one wrong code.
 - A full disk and unreadable characters give a clear message instead of an internal error.
 - Changing a password works with characters such as é, ë and €.

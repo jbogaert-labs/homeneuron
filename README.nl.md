@@ -62,6 +62,8 @@
 curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
+Op een kale Debian: eerst `apt install curl`; als root laat je `sudo` weg.
+
 Zet `-s -- --with-ollama` na `sudo bash` om ook Ollama te installeren. Het script haalt de nieuwste release
 op, controleert de checksum, installeert wat ontbreekt (`python3-venv`, `curl`) en start Lokale AI op poort 8095.
 Hetzelfde commando opnieuw draaien werkt bij; je instellingen in `/etc/lokale-ai.env` blijven staan en de
@@ -70,14 +72,14 @@ Na de eerste aanmelding kies je een eigen wachtwoord en stel je tweestapsverific
 
 ## Vereisten
 
-Lokale AI zelf heeft ongeveer 40 MB schijf en 60 tot 80 MB RAM nodig (gemeten met 0.6.0 op Debian 13), met korte
+Lokale AI zelf heeft ongeveer 90 MB schijf en 60 tot 80 MB RAM nodig (0.6.0 op een kale Debian 13), met korte
 pieken van 200 tot 330 MB bij het aanmelden. Ollama neemt ongeveer 3 GB schijf; de modellen bepalen de rest.
 
 | | Minimum | Aanbevolen |
 |---|---|---|
 | CPU | 1 core (amd64 of arm64) | 4+ cores |
 | RAM | 512 MB + grootte van het model | 8 GB+ (afhankelijk van het model) |
-| Schijf | 100 MB, plus 3 GB voor Ollama en de modellen | 50 GB+ voor meerdere modellen |
+| Schijf | 200 MB, plus 3 GB voor Ollama en de modellen | 50 GB+ voor meerdere modellen |
 | Software | Linux met systemd, Python 3.11+, Ollama (of `--with-ollama`) | Docker voor de plugins in containers |
 | Proxmox-LXC | unprivileged, met nesting en keyctl aan | |
 | GPU | niet nodig (kleine modellen draaien op de CPU) | NVIDIA-GPU met 8 GB+ VRAM |

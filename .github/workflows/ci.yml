@@ -62,6 +62,7 @@ jobs:
           systemctl is-active lokale-ai lokale-ai-helper
           sudo grep -q '^LAI_RETENTION_DAYS=7$' /etc/lokale-ai.env
           sudo test -f /root/lokale-ai-admin.txt
+          sudo du -sm /opt/lokale-ai /var/lib/lokale-ai  # the README names a figure
           sudo /opt/lokale-ai/current/venv/bin/python -m lokaleai.helper --check | grep -q '"ok": true'
           sudo ./deploy/install.sh --no-firewall --managed-by clusterforge --lang nl
           sudo grep -q '^LAI_MANAGED_BY=clusterforge$' /etc/lokale-ai.env

@@ -26,8 +26,8 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
 Dat haalt de nieuwste release op, controleert de checksum en start de installer (opties zoals
-`--port 8095` of `--version 0.6.0` komen na `sudo bash -s --`). Ben je root op een systeem zonder `sudo` of `curl`:
-voer eerst `apt install curl` uit en laat `sudo` weg.
+`--port 8095` of `--version 0.6.0` komen na `sudo bash -s --`). Op een kale Debian: eerst
+`apt install curl`; als root laat je `sudo` weg.
 
 ### Offline bundel
 
@@ -42,7 +42,7 @@ sudo ./deploy/install.sh            # voeg --port 8095 toe om de poort te wijzig
 Alle Python-wheels zitten in de bundel, dus de machine heeft geen internet nodig. Het eerste
 beheerderswachtwoord staat in `/root/lokale-ai-admin.txt`; de laatste regels van de installer tonen het adres en hoe
 je het leest. Na de eerste aanmelding kies je een eigen wachtwoord en scan je een QR-code voor
-tweestapsverificatie. Wis het bestand daarna. Een nieuwe installatie vraagt de naam van de beheerder (`--admin-user NAAM` zet hem zonder vragen; zonder terminal wordt het `admin`). Instellingen
+tweestapsverificatie. Wis het bestand daarna. De eerste beheerder heet `admin`; met `--admin-user NAAM` kies je een andere naam. Instellingen
 staan in `/etc/lokale-ai.env` (zie [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
 
 Terug naar de vorige versie (met database): `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`.

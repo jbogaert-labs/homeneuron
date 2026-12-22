@@ -7,7 +7,7 @@
 #   sudo ./deploy/install.sh --no-firewall          # leave ufw alone (e.g. when ClusterForge manages it)
 #   sudo ./deploy/install.sh --with-ollama          # also install Ollama (official installer, needs internet)
 #   sudo ./deploy/install.sh --allow-from 192.168.1.0/24,10.0.0.5  # ufw: who may reach the web port (default: private ranges)
-#   sudo ./deploy/install.sh --admin-user alex      # name of the first admin (new installs only; asked when interactive, else admin)
+#   sudo ./deploy/install.sh --admin-user alex      # name of the first admin (new installs only; default: admin)
 #   sudo ./deploy/install.sh --uninstall [--purge]  # remove; --purge also deletes data and settings
 #   sudo ./deploy/install.sh --lang nl              # messages in Dutch (default follows LAI_LANG/LANG)
 # Lost MFA or password: sudo -u lokaleai /opt/lokale-ai/current/venv/bin/lokale-ai admin reset-mfa USER
@@ -59,7 +59,7 @@ Lokale AI installer. Voer uit als root vanuit een uitgepakte release-bundel:
   sudo ./deploy/install.sh --no-firewall          # ufw niet aanraken (bv. als ClusterForge het beheert)
   sudo ./deploy/install.sh --with-ollama          # ook Ollama installeren (officiële installer, internet nodig)
   sudo ./deploy/install.sh --allow-from 192.168.1.0/24,10.0.0.5  # ufw: wie de webpoort mag bereiken (standaard: privébereiken)
-  sudo ./deploy/install.sh --admin-user alex      # naam van de eerste beheerder (alleen nieuwe installaties; gevraagd als interactief, anders admin)
+  sudo ./deploy/install.sh --admin-user alex      # naam van de eerste beheerder (alleen nieuwe installaties; standaard: admin)
   sudo ./deploy/install.sh --uninstall [--purge]  # verwijderen (alias: --verwijder); --purge wist ook data en instellingen
   sudo ./deploy/install.sh --lang en              # meldingen in het Engels (alias --taal; standaard volgt LAI_LANG/LANG)
 MFA of wachtwoord kwijt: sudo -u lokaleai /opt/lokale-ai/current/venv/bin/lokale-ai admin reset-mfa GEBRUIKER
@@ -429,19 +429,7 @@ make_cert() {
 }
 make_cert
 
-# First install without --admin-user: ask for a name on the terminal (also works for curl | bash), never
-# silently keep the well-known "admin" when someone is there to answer.
-if [[ $FIRST == 1 && -z $ADMIN_USER ]] && { exec 3</dev/tty; } 2>/dev/null; then
-  for _ in 1 2 3; do
-    printf '%s' "$(t "Name of the first admin [admin]: " "Naam van de eerste beheerder [admin]: ")" >/dev/tty
-    read -r -t 120 -u 3 ADMIN_USER || ADMIN_USER=""
-    ADMIN_USER="${ADMIN_USER:-admin}"
-    [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] && break
-    say "$(t "Use letters, digits and . _ @ - (max 64)." "Gebruik letters, cijfers en . _ @ - (max. 64).")"
-    ADMIN_USER=""
-  done
-  exec 3<&-
-fi
+# No question for the name: in `curl … | sudo bash` the answer never arrives. The last lines show who was made.
 ADMIN_USER="${ADMIN_USER:-admin}"
 [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.@-]{1,64}$ ]] || die "$(t "Invalid --admin-user." "Ongeldige --admin-user.")"
 ADMIN_PW=""

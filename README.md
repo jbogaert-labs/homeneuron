@@ -62,6 +62,8 @@
 curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
+On a minimal Debian: `apt install curl` first; as root, leave out `sudo`.
+
 Add `-s -- --with-ollama` after `sudo bash` to install Ollama too. The script downloads the latest release,
 checks its checksum, installs what is missing (`python3-venv`, `curl`) and starts Lokale AI on port 8095.
 Running the same command again updates it; your settings in `/etc/lokale-ai.env` are kept and the database is
@@ -70,14 +72,14 @@ you choose your own password and set up two-factor authentication with a QR code
 
 ## Requirements
 
-Lokale AI itself needs about 40 MB of disk and 60 to 80 MB of RAM (measured with 0.6.0 on Debian 13), with short peaks
-of 200 to 330 MB while people log in. Ollama takes about 3 GB of disk; the models are what count.
+Lokale AI itself needs about 90 MB of disk and 60 to 80 MB of RAM (0.6.0 on a bare Debian 13), with short peaks of
+ 200 to 330 MB while people log in. Ollama takes about 3 GB of disk; the models are what count.
 
 | | Minimum | Recommended |
 |---|---|---|
 | CPU | 1 core (amd64 or arm64) | 4+ cores |
 | RAM | 512 MB + model size | 8 GB+ (depends on the model) |
-| Disk | 100 MB, plus 3 GB for Ollama and the models | 50 GB+ for several models |
+| Disk | 200 MB, plus 3 GB for Ollama and the models | 50 GB+ for several models |
 | Software | Linux with systemd, Python 3.11+, Ollama (or `--with-ollama`) | Docker for the container-based plugins |
 | Proxmox LXC | unprivileged, with nesting and keyctl enabled | |
 | GPU | not needed (small models run on CPU) | NVIDIA GPU with 8 GB+ VRAM |
