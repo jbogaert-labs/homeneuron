@@ -235,7 +235,7 @@ move_old_backups() {
     fi
     as_svc rm -f -- "$old/$n/lokaleai.db" "$old/$n/lokaleai.db-wal" "$old/$n/lokaleai.db-shm" || true
     rmdir -- "$old/$n" 2>/dev/null || true
-  done < <(as_svc find "$old" -mindepth 1 -maxdepth 1 -type d -printf '%f\0')
+  done < <(cd / && as_svc find "$old" -mindepth 1 -maxdepth 1 -type d -printf '%f\0')
   rmdir -- "$old" 2>/dev/null || true
   say "$(t "Older database backups moved to $BACKUPS (root only)." "Oudere databaseback-ups verplaatst naar $BACKUPS (alleen root).")"
 }
