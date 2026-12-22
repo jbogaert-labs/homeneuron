@@ -1,11 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 ### Changed
 - The app is now called **HomeNeuron**. Only the visible name changed: the repository, the container image, paths, services, settings and the API are still called `lokale-ai`, and an update keeps everything as it is.
 - New two-factor registrations show as HomeNeuron in the authenticator app. Existing ones keep working under the old name.
 - The services list and the plugins show LabStrike and LabSentry under their new names. Entries stored under the earlier names are recognised, and protection rules with those names keep working.
+
+### Fixed
+- The installer no longer prints a harmless `find` message while it moves older database backups.
 
 ## 0.6.0
 

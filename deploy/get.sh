@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Download a HomeNeuron release from GitHub, verify its checksum and run the installer.
 #   curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
-#   curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash -s -- --version 0.6.0 --port 8095
+#   curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash -s -- --version 0.7.0 --port 8095
 #   curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash -s -- --lang nl   # messages in Dutch
 # Every option other than --version and --repo is passed to deploy/install.sh.
 # Offline boxes: download the bundle elsewhere and run deploy/install.sh from it instead.

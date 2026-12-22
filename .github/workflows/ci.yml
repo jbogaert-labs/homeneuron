@@ -85,7 +85,7 @@ jobs:
           test ! -e /opt/lokale-ai && sudo test ! -e /etc/lokale-ai.env
       - name: Update from an earlier release, and back
         env:
-          OLD: "0.5.0"
+          OLD: "0.6.0"
         run: |
           set -ex
           new=$(python3 -c "import lokaleai; print(lokaleai.__version__)")
