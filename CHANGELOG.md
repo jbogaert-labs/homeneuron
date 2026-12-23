@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 ### Added
 - Your own look under Admin > Appearance: an accent colour from a palette or colour picker, a background picture with adjustable strength that can be switched off, and a logo. Without a choice everything stays as it is.
