@@ -220,22 +220,31 @@ class ModelsPlugin(Plugin):
             if before and before["status"] not in ENDED:
                 raise HTTPException(409, "already_pulling")
             # Taken before the size check (which waits for the registry), so a second click cannot start it again.
-            pulls[body.model] = {"status": "starting", "completed": 0, "total": 0, "started": time.time(), "by": user.username}
-            fits = None
-            if not body.force:
-                try:
-                    fits = (await estimate_size(c, body.model))["fits"]
-                except HTTPException:
-                    pass  # unknown to the registry here: let Ollama decide
-                except BaseException:
-                    pulls.pop(body.model, None)
-                    raise
-            if fits is False:
-                pulls.pop(body.model, None)
-                if before:
-                    pulls[body.model] = before
-                raise HTTPException(409, "not_enough_space")
-            c.db.audit(user.username, "model_pull", {"model": body.model})
+            mine = pulls[body.model] = {
+                "status": "starting",
+                "completed": 0,
+                "total": 0,
+                "started": time.time(),
+                "by": user.username,
+            }
+            try:
+                fits = None
+                if not body.force:
+                    try:
+                        fits = (await estimate_size(c, body.model))["fits"]
+                    except HTTPException:
+                        pass  # unknown to the registry here: let Ollama decide
+                if pulls.get(body.model) is not mine:  # cancelled during the size check
+                    return {"ok": True}
+                if fits is False:
+                    raise HTTPException(409, "not_enough_space")
+                c.db.audit(user.username, "model_pull", {"model": body.model})
+            except BaseException:
+                if pulls.get(body.model) is mine:
+                    pulls.pop(body.model)
+                    if before:
+                        pulls[body.model] = before
+                raise
             task = asyncio.create_task(_pull(c, body.model))
             c.state.setdefault("pull_tasks", {})[body.model] = task
             return {"ok": True}
@@ -243,9 +252,12 @@ class ModelsPlugin(Plugin):
         @r.post("/pulls/cancel")
         async def cancel(body: ModelIn, user: User = Depends(require_admin), c: Context = Depends(ctx)):
             task = c.state.get("pull_tasks", {}).get(body.model)
-            if task is None or task.done():
+            if task is not None and not task.done():
+                task.cancel()
+            elif (c.state.get("pulls", {}).get(body.model) or {}).get("status") == "starting":
+                c.state["pulls"].pop(body.model)  # still in the size check: it stops there
+            else:
                 raise HTTPException(404, "not_found")
-            task.cancel()
             c.db.audit(user.username, "model_pull_cancel", {"model": body.model})
             return {"ok": True}
 

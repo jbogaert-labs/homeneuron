@@ -1,5 +1,6 @@
 """One test per fixed bug, so that it stays fixed."""
 
+import asyncio
 import json
 import socket
 import time
@@ -88,6 +89,19 @@ def test_wrong_values_from_an_older_version(admin):
     db.set_setting("plugin.services", {"services": [1, {"name": "A", "url": "http://127.0.0.1:9/"}], "protected": 4})
     for url in ("/api/p/usage/summary", "/api/p/gpu/status", "/api/p/services/status", "/api/p/catalog/list", "/api/plugins"):
         assert admin.get(url).status_code == 200, url
+
+
+def test_one_wrong_entry_does_not_hide_the_others(admin):
+    db, plugins = admin.ctx.db, admin.ctx.plugins.plugins
+    db.set_setting("plugin.usage", {"clients": {"10.0.0.1": "Media", "10.0.0.2": 5}})
+    db.set_setting("plugin.gpu", {"slots": [{"name": "A", "start": 0, "end": 5}, 7]})
+    rows = [{"name": "A", "url": "http://127.0.0.1:9/", "unit": 4}, {"url": "http://127.0.0.1:9/"}, {"name": 3}, {"name": "B"}]
+    db.set_setting("plugin.services", {"services": rows, "protected": ["x", 1], "auto_tidy": False})
+    assert plugins["usage"].config(admin.ctx)["clients"] == {"10.0.0.1": "Media"}
+    assert [s["name"] for s in plugins["gpu"].config(admin.ctx)["slots"]] == ["A"]
+    assert plugins["services"].config(admin.ctx)["protected"] == ["x"]
+    assert [s["name"] for s in admin.get("/api/p/services/status").json()["services"]] == ["A", "B"]
+    run(admin, plugins["services"].tidy, admin.ctx)
 
 
 def test_plugin_that_is_off_stays_off(admin):
@@ -179,6 +193,32 @@ def test_ended_downloads_leave_the_list(admin):
     assert set(admin.get("/api/p/models/pulls").json()) == {"new:1", "busy:1"}
 
 
+def test_download_can_be_cancelled_during_the_size_check(admin, monkeypatch):
+    seen = []
+
+    async def estimate(c, model):  # someone presses Cancel while the registry is asked
+        seen.append(await asyncio.to_thread(admin.post, "/api/p/models/pulls/cancel", json={"model": model}))
+        return {"fits": True}
+
+    monkeypatch.setattr(models, "estimate_size", estimate)
+    assert admin.post("/api/p/models/pull", json={"model": "tiny:1b"}).status_code == 200
+    assert seen[0].status_code == 200
+    assert not admin.ctx.state["pulls"] and not admin.ctx.state.get("pull_tasks")
+
+
+def test_download_that_could_not_start_can_be_tried_again(admin, monkeypatch):
+    audit = admin.ctx.db.audit
+
+    def broken(*_):
+        raise OSError(5, "i/o error")
+
+    monkeypatch.setattr(admin.ctx.db, "audit", broken)
+    with pytest.raises(OSError):
+        admin.post("/api/p/models/pull", json={"model": "tiny:1b", "force": True})
+    monkeypatch.setattr(admin.ctx.db, "audit", audit)
+    assert admin.post("/api/p/models/pull", json={"model": "tiny:1b", "force": True}).status_code == 200
+
+
 def test_no_free_space_from_a_hidden_directory(tmp_path):
     f = tmp_path / "mountinfo"
     f.write_text("36 35 0:26 / / rw - ext4 /dev/sda1 rw\n40 36 0:26 /systemd/inaccessible/dir /home ro - tmpfs tmpfs ro\n")
@@ -220,6 +260,52 @@ def test_local_requests_beside_the_proxy_are_counted():
     line = {"path": "/api/chat", "ts": 100}
     assert usage._was_proxied(ends, line)
     assert not usage._was_proxied(ends, line)  # the second one did not come through the proxy
+
+
+def gin(ago, ip, method, path):
+    stamp = time.strftime("%Y/%m/%d - %H:%M:%S", time.localtime(time.time() - ago))
+    return f'[GIN] {stamp} | 200 | 1s | {ip} | {method} "{path}"'
+
+
+def read_log(admin, tmp_path, *lines):
+    f = tmp_path / "log"
+    f.write_text("#!/bin/sh\ncat <<'END'\n" + "\n".join(lines) + "\nEND\n")
+    f.chmod(0o755)
+    admin.ctx.settings.ollama_log_cmd = str(f)
+    run(admin, admin.ctx.plugins.plugins["usage"].collect, admin.ctx)
+
+
+def test_uncounted_proxy_requests_are_not_a_local_app(admin, tmp_path):
+    with proxy(admin) as pc:
+        pc.get("/v1/models/a")
+        assert pc.get("/v1/models").status_code < 500
+    uncounted = admin.ctx.state["proxy_uncounted"]
+    assert [path for path, _ in uncounted] == ["/v1/models/a", "/v1/models"]
+    admin.ctx.state["proxy_uncounted"] = [("/api/pull", time.time() - 30)]
+    admin.ctx.settings.proxy_enabled = True
+    read_log(admin, tmp_path, gin(30, "127.0.0.1", "POST", "/api/pull"), gin(20, "127.0.0.1", "GET", "/v1/models"),
+             gin(10, "127.0.0.1", "POST", "/api/chat"))  # fmt: skip
+    assert [r["endpoint"] for r in rows(admin)] == ["/api/chat"]
+
+
+def test_restart_does_not_count_the_last_second_twice(admin, tmp_path):
+    line = gin(30, "10.0.0.9", "POST", "/api/chat")
+    read_log(admin, tmp_path, line)
+    admin.ctx.state.pop("usage_seen")  # the app starts again
+    read_log(admin, tmp_path, line)
+    assert len(rows(admin)) == 1
+
+
+def test_log_without_an_answer_moves_on(admin, tmp_path, monkeypatch):
+    f = tmp_path / "silent"
+    f.write_text("#!/bin/sh\nexec sleep 60\n")
+    f.chmod(0o755)
+    admin.ctx.settings.ollama_log_cmd = str(f)
+    monkeypatch.setattr(usage, "LOG_TIMEOUT_S", 0.5)
+    start = time.time() - 1000
+    admin.ctx.db.set_setting("usage.log_since", start)
+    run(admin, admin.ctx.plugins.plugins["usage"].collect, admin.ctx)
+    assert 450 < admin.ctx.db.get_setting("usage.log_since") - start < 550
 
 
 def test_slow_log_keeps_what_was_read(admin, tmp_path, monkeypatch):
@@ -330,6 +416,42 @@ def test_buttons_only_for_allowed_units(admin, helper_env):
     s = look()
     assert s["ComfyUI"]["manageable"] and not s["ComfyUI"]["not_allowed"]
     assert not s["Nginx"]["manageable"] and s["Nginx"]["not_allowed"] == "nginx.service"
+
+
+def test_no_buttons_for_what_the_helper_protects(admin, helper_env):
+    names = ("my-orchestrator", "sshd")
+    config(admin, "services", services=[{"name": n, "url": "http://127.0.0.1:9/", "unit": f"{n}.service"} for n in names])
+    admin.ctx.settings.helper_socket = "/nonexistent"
+    assert admin.get("/api/p/services/status").json()["helper"] is False
+    admin.ctx.settings.helper_socket = helper_env[0].socket
+    services.forget_status(admin.ctx)
+    d = admin.get("/api/p/services/status").json()
+    assert d["helper"] is True
+    for s in d["services"]:
+        assert s["protected"] and not s["manageable"] and not s["not_allowed"], s["name"]
+
+
+def test_edited_service_stays_as_it_is(admin, monkeypatch):
+    async def exists(unit):
+        return "loaded"
+
+    monkeypatch.setattr(services, "unit_loadstate", exists)
+    row = {"name": "Whisper", "url": "http://127.0.0.1:9/", "unit": "my-tts.service", "purpose": "mine", "edited": True}
+    config(admin, "services", services=[row])
+    for _ in range(2):
+        run(admin, admin.ctx.plugins.plugins["services"].tidy, admin.ctx)
+    kept = next(s for s in stored(admin)["services"] if s["name"] == "Whisper")
+    assert kept["unit"] == "my-tts.service" and kept["purpose"] == "mine"
+
+
+@pytest.mark.parametrize(("status", "known"), [(200, True), (401, None), (403, None), (404, False), (503, None)])
+def test_known_port_that_asks_for_a_key(admin, monkeypatch, status, known):
+    async def get(url, **_):
+        return httpx.Response(status, text="{}")
+
+    monkeypatch.setattr(admin.ctx.http, "get", get)
+    port = next(i["port"] for i in services.CATALOG if i["port"] and i.get("probe", True) and "text" not in i)
+    assert run(admin, services.probe_known, admin.ctx, {port})[port] is known
 
 
 # --------------------------------------------------------- helper and catalog --

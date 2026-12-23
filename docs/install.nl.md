@@ -26,7 +26,7 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
 Dat haalt de nieuwste release op, controleert de checksum en start de installer (opties zoals
-`--port 8095` of `--version 0.7.0` komen na `sudo bash -s --`). Op een kale Debian: eerst
+`--port 8095` of `--version 0.8.0` komen na `sudo bash -s --`). Op een kale Debian: eerst
 `apt install curl`; als root laat je `sudo` weg.
 
 ### Offline bundel
@@ -60,7 +60,7 @@ Beheerd door ClusterForge: zie [docs/clusterforge.nl.md](clusterforge.nl.md).
 
 ```bash
 docker run -d --name lokale-ai --restart unless-stopped --network host -v lokale-ai:/data \
-  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.7.0
+  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.8.0
 ```
 
 Of gebruik [`docker-compose.yml`](https://github.com/jbogaert-labs/lokale-ai/blob/main/docker-compose.yml). Voor de

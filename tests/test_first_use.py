@@ -14,8 +14,7 @@ from lokaleai.config import Settings
 from lokaleai.db import DB, MIGRATIONS, SCHEMA, is_disk_full
 from lokaleai.main import create_app
 from lokaleai.plugins import catalog, services
-from lokaleai.security import totp_now
-from tests.conftest import setup_admin
+from tests.conftest import last_code, setup_admin
 
 PW = "correct horse battery"
 
@@ -31,7 +30,7 @@ def test_wrong_code_keeps_the_setup(client):
     assert r["qr"]["size"] > 20 and r["qr"]["d"].startswith("M") and r["secret"] in r["uri"]
     bad = client.post("/api/auth/totp/confirm", json={"code": "000000"})
     assert (bad.status_code, bad.json()["detail"]) == (400, "invalid_code")
-    ok = client.post("/api/auth/totp/confirm", json={"code": totp_now(r["secret"], time.time() - 30)})
+    ok = client.post("/api/auth/totp/confirm", json={"code": last_code(r["secret"])})
     assert ok.status_code == 200
 
 
@@ -40,12 +39,12 @@ def test_setup_ends_after_five_attempts_or_ten_minutes(client, monkeypatch):
     secret = begin(client)["secret"]
     codes = [client.post("/api/auth/totp/confirm", json={"code": "000000"}).json()["detail"] for _ in range(5)]
     assert codes == ["invalid_code"] * 4 + ["totp_setup_expired"]
-    r = client.post("/api/auth/totp/confirm", json={"code": totp_now(secret, time.time() - 30)})
+    r = client.post("/api/auth/totp/confirm", json={"code": last_code(secret)})
     assert r.json()["detail"] == "totp_setup_expired"
     auth._FAILS.clear()
     secret = begin(client)["secret"]
     monkeypatch.setattr(auth, "TOTP_SETUP_S", -1)
-    r = client.post("/api/auth/totp/confirm", json={"code": totp_now(secret, time.time() - 30)})
+    r = client.post("/api/auth/totp/confirm", json={"code": last_code(secret)})
     assert r.json()["detail"] == "totp_setup_expired"
 
 

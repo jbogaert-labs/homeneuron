@@ -92,13 +92,20 @@ def setup_admin(client, username="admin", password="correct horse battery"):
     return client.post("/api/auth/setup", json={"username": username, "password": password, "token": token})
 
 
+def last_code(secret):
+    """The code of the previous time step. Not in the last second of a step: it would be too old when it arrives."""
+    if time.time() % 30 > 29:
+        time.sleep(1.01)
+    return totp_now(secret, time.time() - 30)
+
+
 @pytest.fixture
 def admin(client):
     r = setup_admin(client)
     assert r.status_code == 200
     secret = client.post("/api/auth/totp/begin", json={"password": "correct horse battery"}).json()["secret"]
     # The previous time step (still accepted): later logins can then use the current code (no replay).
-    assert client.post("/api/auth/totp/confirm", json={"code": totp_now(secret, time.time() - 30)}).status_code == 200
+    assert client.post("/api/auth/totp/confirm", json={"code": last_code(secret)}).status_code == 200
     client.totp_secret = secret
     return client
 
