@@ -111,11 +111,13 @@ health() {
   # 0.0.0.0 / :: listen everywhere: test on this machine; a specific address is tested on that address.
   case "$host" in ""|0.0.0.0|::|"[::]") host=127.0.0.1 ;; *:*) host="[$host]" ;; esac
   # A time limit on every attempt: an address that nothing answers on would otherwise hold it up for minutes.
-  # A new version that is still changing the database gets more time: it answers after that.
-  local limit=$((SECONDS + 1800))
+  # A new version that is still changing the database gets more time: it answers after that. Only for the first file
+  # that says so: a new one means that the service stopped halfway and was started again.
+  local limit=$((SECONDS + 1800)) busy first=""
   while ((SECONDS < end)); do
-    if ((SECONDS < limit)) && as_svc test -f "$DATA/lokaleai.db.migrating" 2>/dev/null \
-      && systemctl is-active --quiet lokale-ai.service; then
+    busy="$(as_svc stat -c '%i %Z' "$DATA/lokaleai.db.migrating" 2>/dev/null || true)"
+    first="${first:-$busy}"
+    if [[ -n $busy && $busy == "$first" ]] && ((SECONDS < limit)) && systemctl is-active --quiet lokale-ai.service; then
       end=$((SECONDS + 30))
     fi
     if curl -fsS --max-time 5 "http://${host}:${port:-8095}/healthz" >/dev/null 2>&1; then return 0; fi
@@ -222,6 +224,9 @@ start_service() {
   systemctl enable lokale-ai.service lokale-ai-update.path lokale-ai-helper.service >/dev/null 2>&1 || true
   # The helper is optional for the web app: if it does not start, only service actions are unavailable.
   systemctl restart lokale-ai-helper.service || say "$(t "Warning: lokale-ai-helper did not start (service actions unavailable)." "Let op: lokale-ai-helper startte niet (acties op diensten niet beschikbaar).")"
+  # Left behind by a version that was stopped while it changed the database: not a sign that this one is busy.
+  systemctl stop lokale-ai.service || true
+  if id "$SVC_USER" >/dev/null 2>&1; then as_svc rm -f "$DATA/lokaleai.db.migrating" || true; fi
   systemctl restart lokale-ai.service
   systemctl restart lokale-ai-update.path || true
   if [[ -f /etc/systemd/system/lokale-ai-backup.timer ]]; then

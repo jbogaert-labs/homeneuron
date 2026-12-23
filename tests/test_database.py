@@ -101,6 +101,18 @@ def test_an_update_leaves_no_large_journal(tmp_path):
     assert (tmp_path / "a.db-wal").stat().st_size < 100_000
 
 
+def test_the_installer_can_see_all_of_the_work_on_the_database(tmp_path, monkeypatch):
+    path, marker, seen = tmp_path / "a.db", tmp_path / "a.db.migrating", []
+    older(path)
+    real = DB._compact
+    monkeypatch.setattr(DB, "_compact", lambda self, *a: (seen.append(marker.exists()), real(self, *a))[1])
+    DB(path, owner=True).close()  # also while it gives space back after the migration
+    assert seen == [True] and not marker.exists()
+    marker.touch()  # left behind by a start that was killed
+    DB(path, owner=True).close()
+    assert seen == [True, False] and not marker.exists()
+
+
 def test_space_comes_back_at_the_next_start(tmp_path, monkeypatch):
     db = DB(tmp_path / "a.db")
     db.executemany("INSERT INTO audit(ts,action,detail) VALUES(?,'x',?)", [(1.0, "y" * 1000)] * 60_000)

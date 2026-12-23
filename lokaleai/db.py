@@ -169,9 +169,10 @@ class DB:
         self.conn = self._connect()
         self._check_version()
         self.conn.executescript(SCHEMA)
-        migrated = self._migrate(copy_first)
-        self._unique_names()
-        self._compact(migrated, owner)
+        with self._announced(owner):
+            migrated = self._migrate(copy_first)
+            self._unique_names()
+            self._compact(migrated, owner)
         self._file = self.path.open("rb")  # for healthy(); stays open, see there
         # Charts and reports read through their own connection: with WAL they never hold up the rest of the app.
         self._report_lock = threading.Lock()
@@ -219,31 +220,39 @@ class DB:
                 f"copy from before the update ({self.path.name}.v*.bak next to it, or a backup)."
             )
 
-    def _migrate(self, copy_first: bool) -> bool:
-        if self._version() >= len(MIGRATIONS):
-            return False
-        # The installer waits longer for the first answer while this file is there.
+    @contextlib.contextmanager
+    def _announced(self, owner: bool) -> Iterator[None]:
+        """The installer waits longer for the first answer while this file is there: one file for all the work of one
+        start, so a start that keeps failing is told apart from one that takes long."""
         marker = Path(f"{self.path}.migrating")
         with contextlib.suppress(OSError):
-            marker.touch()
+            if owner:  # left behind when an earlier start was killed
+                marker.unlink(missing_ok=True)
+            if self._version() < len(MIGRATIONS) or (owner and self._mostly_empty()):
+                marker.touch()
         try:
-            if copy_first and self.conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
-                self._copy(self._version())
-            for i, sql in enumerate(MIGRATIONS, start=1):
-                # The version is read inside the transaction: another process may have done this step just now.
-                self.conn.execute("BEGIN IMMEDIATE")
-                try:
-                    if self._version() < i:
-                        for stmt in statements(sql):
-                            self.conn.execute(stmt)
-                        self.conn.execute(f"PRAGMA user_version={i}")
-                    self.conn.execute("COMMIT")
-                except Exception:
-                    self._rollback()
-                    raise
+            yield
         finally:
             with contextlib.suppress(OSError):
                 marker.unlink(missing_ok=True)
+
+    def _migrate(self, copy_first: bool) -> bool:
+        if self._version() >= len(MIGRATIONS):
+            return False
+        if copy_first and self.conn.execute("SELECT 1 FROM users LIMIT 1").fetchone():
+            self._copy(self._version())
+        for i, sql in enumerate(MIGRATIONS, start=1):
+            # The version is read inside the transaction: another process may have done this step just now.
+            self.conn.execute("BEGIN IMMEDIATE")
+            try:
+                if self._version() < i:
+                    for stmt in statements(sql):
+                        self.conn.execute(stmt)
+                    self.conn.execute(f"PRAGMA user_version={i}")
+                self.conn.execute("COMMIT")
+            except Exception:
+                self._rollback()
+                raise
         return True
 
     def _copy(self, version: int) -> None:
@@ -272,11 +281,14 @@ class DB:
         except sqlite3.IntegrityError:
             log.warning("two user names differ only in capitals: remove or rename one of them")
 
+    def _mostly_empty(self) -> bool:
+        free = self.conn.execute("PRAGMA freelist_count").fetchone()[0]
+        return free > 12800 and free > self.conn.execute("PRAGMA page_count").fetchone()[0] / 2
+
     def _compact(self, migrated: bool, owner: bool) -> None:
         """Give space back: after a migration, or when more than half of a large file is empty."""
         free = self.conn.execute("PRAGMA freelist_count").fetchone()[0]
-        pages = self.conn.execute("PRAGMA page_count").fetchone()[0]
-        if (migrated and free > 1000) or (owner and free > 12800 and free > pages / 2):
+        if (migrated and free > 1000) or (owner and self._mostly_empty()):
             try:
                 self.conn.execute("VACUUM")
             except sqlite3.Error as exc:  # needs room for a second copy; the pages are reused anyway

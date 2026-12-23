@@ -53,6 +53,11 @@ with zipfile.ZipFile(whl) as src, zipfile.ZipFile(whl + ".new", "w", zipfile.ZIP
                                b"    time.sleep(40)\n    m.unlink()\n    uvicorn.run(app, host")
             assert new != data
             data = new
+        if name == "lokaleai/main.py" and works == "loop":  # keeps failing halfway, like a service that is restarted
+            new = data.replace(b"    uvicorn.run(app, host", b"    m = s.data_dir / 'lokaleai.db.migrating'\n    for _ in range(600):\n"
+                               b"        m.touch()\n        time.sleep(2)\n        m.unlink()\n    uvicorn.run(app, host")
+            assert new != data
+            data = new
         dst.writestr(name, data)
 shutil.move(whl + ".new", whl)
 init = f"{root}/lokaleai/__init__.py"
@@ -64,6 +69,7 @@ variant next 98.0.0 1
 variant broken 99.0.0 0
 variant filler 99.1.0 full
 variant slow 98.5.0 slow
+variant loop 98.6.0 loop
 
 step "A new install that cannot start is undone"
 refused "$B/deploy/install.sh" --set LAI_HOST=192.0.2.1
@@ -175,6 +181,13 @@ step "--no-firewall is remembered"
 step "An update that needs a long time for the database is not a failure"
 "$W/slow/deploy/install.sh"
 up 8095 98.5.0
+
+step "An update that starts on the database over and over is one, and does not take half an hour to be undone"
+SECONDS=0
+refused "$W/loop/deploy/install.sh"
+((SECONDS < 120)) || fail "undone only after $SECONDS s"
+up 8095 98.5.0
+[[ ! -e $DB.migrating ]] || fail "a sign of a stopped version was left"
 
 step "Backup, and restore on an empty machine as in docs/install.md"
 mkdir -p /var/lib/lokale-ai-services/example /var/lib/lokale-ai/plugins/demo
