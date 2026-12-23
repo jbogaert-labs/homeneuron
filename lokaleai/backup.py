@@ -113,7 +113,7 @@ def make(data: Path, target: Path, keep: int) -> Path:
     try:
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # it holds keys
         with os.fdopen(fd, "wb") as raw:
-            with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+            with tarfile.open(fileobj=raw, mode="w:gz", compresslevel=4) as tar:
                 _copy_data(data, tar)
                 for path in (env_file(), Path("/etc/lokale-ai"), services_dir()):
                     if os.access(path, os.R_OK):
