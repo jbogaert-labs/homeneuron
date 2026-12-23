@@ -13,11 +13,13 @@
 
 ### Changed
 - `--no-firewall` and `--allow-from` are stored (`LAI_FIREWALL`, `LAI_ALLOW_FROM`), and later updates keep the choice.
-- `--rollback` restores the database that belongs to the previous version and first makes a backup of the current one, so it can be undone.
+- `--rollback` restores the database that belongs to the previous version and first makes a backup of the current one, so it can be undone. Without room for that backup it stops; `--rollback --no-backup` goes back anyway.
+- An update checks the free disk space first, and only one install, update or rollback runs at a time.
 - `--uninstall --purge` also deletes the stored settings of catalog services that no longer have containers.
 - User names are no longer case-sensitive when you log in.
 
 ### Fixed
+- Installer: a full disk no longer leaves half a backup, a stopped app or a database without its latest changes. Damaged backups are never restored.
 - Installer: a failed update restores the previous version together with its settings, database and units; a failed first install leaves nothing behind. A port that is in use is refused before anything changes. An address in `LAI_HOST` that does not answer no longer keeps the installer waiting for minutes.
 - Updates: an interrupted update no longer blocks the next one, and "up to date" is only shown when the newest version is known.
 - Services: rows that were added or edited by hand, and services that are only down for a moment, are no longer removed. Renamed services do not come back twice, and changes show at once.

@@ -47,7 +47,9 @@ staan in `/etc/lokale-ai.env` (zie [deploy/lokale-ai.env.example](https://github
 
 Terug naar de vorige versie: `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`. De database gaat terug naar de
 back-up die bij die versie hoort. Wat sindsdien veranderde, wordt ook geback-upt: nog eens `--rollback` brengt je terug
-waar je was. Mislukt een update, dan komen de oude versie, haar instellingen en haar database vanzelf terug.
+waar je was. Is er geen plaats voor die back-up, dan wordt er niets teruggezet; `--rollback --no-backup` gaat toch terug en
+laat de wijzigingen vallen. Mislukt een update, dan komen de oude versie, haar instellingen en haar database vanzelf terug.
+Een update heeft ongeveer drie keer de grootte van de database aan vrije ruimte nodig en begint anders niet.
 
 De installer spreekt Nederlands of Engels: hij volgt `LAI_LANG` of de systeemtaal (`nl_*` geeft Nederlands), en `--lang en|nl` kiest er een, ook bij de installatie in één regel (`sudo bash -s -- --lang nl`).
 Instellingen zonder het bestand te bewerken: `--set LAI_PUBLIC_URL=https://...` (meermaals te gebruiken).
