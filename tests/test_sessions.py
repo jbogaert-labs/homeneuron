@@ -1,5 +1,7 @@
 """When a session starts, what it may do and when it ends."""
 
+import time
+
 from fastapi.testclient import TestClient
 
 from lokaleai import auth
@@ -107,3 +109,20 @@ def test_a_code_for_a_session_that_has_ended(admin, monkeypatch):
     monkeypatch.setattr(auth, "_use_code", use)
     assert c.post("/api/auth/mfa", json={"code": totp_now(admin.totp_secret)}).status_code == 401
     assert admin.ctx.db.one("SELECT COUNT(*) FROM sessions")[0] == 0
+
+
+def test_wrong_codes_do_not_lock_out_a_known_browser(admin):
+    """Like wrong passwords: the browser that the owner used before has a limit of its own."""
+
+    def code(c, value):
+        return c.post("/api/auth/mfa", json={"code": value}).status_code
+
+    owner, other, secret = browser(admin), browser(admin), admin.totp_secret
+    login(owner)
+    assert code(owner, totp_now(secret)) == 200
+    owner.post("/api/auth/logout")
+    login(other)
+    assert [code(other, "wrong") for _ in range(9)][-1] == 429
+    login(owner)
+    assert code(owner, totp_now(secret, time.time() + 30)) == 200
+    assert [code(owner, "wrong") for _ in range(9)][-1] == 429

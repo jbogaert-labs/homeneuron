@@ -393,6 +393,13 @@ def login(body: LoginIn, request: Request, response: Response, c: Context = Depe
     return {"mfa_required": bool(row["totp_enabled"])}
 
 
+def _code_attempt(c: Context, request: Request, user: User) -> _Attempt:
+    """One try of an MFA code. A browser that logged in before has its own limit here too: someone who only knows the
+    password cannot lock the owner out with wrong codes."""
+    known = "known-" if _known_device(c, request, user.id) else ""
+    return _Attempt((f"{known}mfa:{user.id}", _MAX_FAILS))
+
+
 def _use_code(c: Context, user: User, step: int) -> bool:
     """Store which code was used last. False when this one, or a later one, was stored already."""
     return c.db.execute("UPDATE users SET totp_last=? WHERE id=? AND totp_last<?", (step, user.id, step)).rowcount == 1
@@ -403,7 +410,7 @@ def mfa(body: CodeIn, request: Request, response: Response, c: Context = Depends
     user = optional_user(request)
     if user is None:
         raise HTTPException(401, "login_required")
-    attempt = _Attempt((f"mfa:{user.id}", _MAX_FAILS))
+    attempt = _code_attempt(c, request, user)
     row = c.db.one("SELECT totp_secret,totp_last FROM users WHERE id=?", (user.id,))
     seed = _seed(c, row) if row and row["totp_secret"] else None
     if row and row["totp_secret"] and not seed:
@@ -592,7 +599,7 @@ def oidc_link(body: LinkIn, request: Request, user: User = Depends(current_user)
         raise HTTPException(409, "oidc_already_linked")
     _check_password(c, user, body.password)
     if row and row["totp_enabled"]:
-        attempt = _Attempt((f"mfa:{user.id}", _MAX_FAILS))
+        attempt = _code_attempt(c, request, user)
         seed = _seed(c, row)
         if not seed:
             attempt.undo()
