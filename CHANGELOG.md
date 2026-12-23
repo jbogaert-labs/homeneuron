@@ -34,6 +34,7 @@
 
 ### Security
 - Hardening of the installer and the plugin system.
+- Account changes that happen at the same moment are handled one after the other.
 
 ## 0.7.0
 
