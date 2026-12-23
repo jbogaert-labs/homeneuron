@@ -12,7 +12,7 @@
 - Open WebUI, when newly installed from the Plugins page, listens on this machine only. The guide explains how to open it from another computer. Existing installations keep their setting.
 - Setting up two-factor authentication, or a new authenticator, logs out your other browsers, like a new password does.
 - The session gets a new key after the two-factor code and after a new password.
-- Linking your account to SSO is finished in the same session that started it.
+- Linking your account to SSO is finished in the same session that started it. After a change of SSO provider (`LAI_OIDC_ISSUER`) everyone links their account again.
 - A browser where you logged in before has its own limit for two-factor codes, as it already had for passwords.
 
 ### Fixed

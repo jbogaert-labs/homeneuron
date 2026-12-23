@@ -210,7 +210,7 @@ on the network can claim the admin account first.
 | `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies whose `X-Forwarded-For` is trusted. Set it to your proxy's address, or every user shares the proxy's address for the login limits. `*` and very wide networks are ignored |
 | `LAI_SECRET_KEY` | made by the installer | Seals the MFA seeds in the database; keep it with the settings. Empty: a key file `secret.key` in the data directory. To change it: put the old value in `LAI_SECRET_KEY_OLD`, restart once, remove that line |
 | `LAI_OIDC_TRUST_MFA` | `0` | `1` = an SSO login skips this app's own MFA (only if the identity provider enforces MFA) |
-| `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | empty / `SSO` | Optional SSO |
+| `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | empty / `SSO` | Optional SSO. With another issuer, everyone links their account again |
 | `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Release source; `off` = no update check |
 | `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Where "Report on GitHub" opens an issue |
 | `LAI_MANAGED_BY` | empty (`docker` in the image) | `clusterforge` / `docker`: no self-update |

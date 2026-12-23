@@ -122,3 +122,27 @@ def test_link_while_all_sessions_are_ended(provider, client, monkeypatch):
     monkeypatch.setattr(auth, "optional_user", look)
     finish(other, state)
     assert client.ctx.db.one("SELECT oidc_sub FROM users")[0] is None
+
+
+def test_links_belong_to_one_provider(provider, client):
+    """A user number only means something at the provider that gave it."""
+    c, setting = client.ctx, client.ctx.settings
+    setup_admin(client)
+    assert finish(client, start_link(client)) == "/#/account?linked=1"
+    first = setting.oidc_issuer
+
+    def use(issuer):
+        setting.oidc_issuer = issuer
+        c.state.pop("oidc_meta", None)  # what a restart does
+
+    use(first + "/")
+    assert sso(browser(client)) == "/#/"  # the same one, written differently
+    use("http://127.0.0.1:9/away")
+    assert "oidc_unavailable" in client.get("/api/auth/oidc/start", follow_redirects=False).headers["location"]
+    use(first)
+    assert sso(browser(client)) == "/#/"  # one that never answered changes nothing
+    use(first.replace("first", "second"))
+    assert "oidc_not_linked" in sso(browser(client))
+    assert client.get("/api/auth/status").json()["user"]["oidc_linked"] is False
+    assert finish(client, start_link(client)) == "/#/account?linked=1"  # link again there
+    assert sso(browser(client)) == "/#/"

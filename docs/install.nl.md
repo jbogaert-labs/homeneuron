@@ -215,7 +215,7 @@ netwerk eerst het beheerdersaccount kan claimen.
 | `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies waarvan `X-Forwarded-For` vertrouwd wordt. Zet hier het adres van je proxy, anders delen alle gebruikers zijn adres voor de aanmeldlimieten. `*` en heel brede netwerken worden genegeerd |
 | `LAI_SECRET_KEY` | gemaakt door de installer | Verzegelt de MFA-sleutels in de database; bewaar hem samen met de instellingen. Leeg: een sleutelbestand `secret.key` in de datamap. Wijzigen: zet de oude waarde in `LAI_SECRET_KEY_OLD`, herstart één keer, haal die regel weg |
 | `LAI_OIDC_TRUST_MFA` | `0` | `1` = een SSO-login slaat de eigen MFA van de app over (alleen als de identiteitsprovider MFA afdwingt) |
-| `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | leeg / `SSO` | Optionele SSO |
+| `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | leeg / `SSO` | Optionele SSO. Met een andere issuer koppelt iedereen zijn account opnieuw |
 | `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Bron van de releases; `off` = geen updatecontrole |
 | `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Waar "Melden op GitHub" een issue opent |
 | `LAI_MANAGED_BY` | leeg (`docker` in de image) | `clusterforge` / `docker`: geen zelfupdate |

@@ -548,9 +548,21 @@ async def _oidc_meta(c: Context) -> dict:
         raise ValueError("OIDC issuer in the metadata does not match LAI_OIDC_ISSUER")
     if not all(_secure_url(meta[k]) for k in ("authorization_endpoint", "token_endpoint", "userinfo_endpoint")):
         raise ValueError("OIDC endpoints must use https")
+    _check_provider(c, issuer)
     meta["_at"] = time.time()
     c.state["oidc_meta"] = meta
     return meta
+
+
+def _check_provider(c: Context, issuer: str) -> None:
+    """A user number only means something at the provider that gave it: with another provider, the links made at the
+    previous one are removed. Called when the provider has answered, so a typing error in the settings costs nothing."""
+    known = c.db.get_setting("oidc_issuer")
+    if known == issuer:
+        return
+    if known and (removed := c.db.execute("UPDATE users SET oidc_sub=NULL WHERE oidc_sub IS NOT NULL").rowcount):
+        c.db.audit("system", "oidc_unlinked", {"reason": "other_provider", "accounts": removed})
+    c.db.set_setting("oidc_issuer", issuer)
 
 
 def _secure_url(url: str) -> bool:
