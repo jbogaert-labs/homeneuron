@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import TYPE_CHECKING, Annotated, Any
 
 import httpx
@@ -62,6 +63,12 @@ class Context:
     plugins: PluginRegistry | None = None
     started: float = field(default_factory=time.time)
     state: dict[str, Any] = field(default_factory=dict)
+
+
+def web_client(**options) -> httpx.AsyncClient:
+    """For requests to other services. It keeps no cookies: everyone shares it, and a cookie that a service gives to one
+    user or client is not for the next one."""
+    return httpx.AsyncClient(cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])), **options)
 
 
 def ctx(request: Request) -> Context:

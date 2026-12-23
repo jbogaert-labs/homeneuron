@@ -25,7 +25,7 @@ import httpx
 from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from ..context import Context, Hours, User, ctx, current_user
+from ..context import Context, Hours, User, ctx, current_user, web_client
 from ..db import SET_SETTING
 from . import Plugin
 
@@ -160,7 +160,9 @@ def record(c: Context, **row) -> None:
     record_many(c, [row])
 
 
-HOP_HEADERS = {"host", "content-length", "connection", "transfer-encoding", "keep-alive", "x-client-name", "x-lai-proxy-key"}
+# Not passed on. A browser sends the cookies of this address along, whatever the port: those are not for Ollama.
+HOP_HEADERS = {"host", "content-length", "connection", "transfer-encoding", "keep-alive", "x-client-name", "x-lai-proxy-key",
+               "cookie", "set-cookie"}  # fmt: skip
 # What metered clients may use when management is not allowed: an allow-list, so a new or oddly spelled
 # Ollama endpoint is refused rather than passed on.
 CLIENT_PATHS = ("api/generate", "api/chat", "api/embed", "api/embeddings", "api/tags", "api/show", "api/ps",
@@ -228,7 +230,7 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
     """ASGI app that forwards everything to Ollama and records usage."""
     proxy = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     counting: set[asyncio.Task] = set()
-    upstream = httpx.AsyncClient(base_url=c.settings.ollama_url, timeout=httpx.Timeout(None, connect=10))
+    upstream = web_client(base_url=c.settings.ollama_url, timeout=httpx.Timeout(None, connect=10))
 
     @proxy.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"])
     async def forward(path: str, request: Request):

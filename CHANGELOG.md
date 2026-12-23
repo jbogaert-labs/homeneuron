@@ -14,6 +14,7 @@
 - The session gets a new key after the two-factor code and after a new password.
 - Linking your account to SSO is finished in the same session that started it. After a change of SSO provider (`LAI_OIDC_ISSUER`) everyone links their account again.
 - A browser where you logged in before has its own limit for two-factor codes, as it already had for passwords.
+- The metering proxy does not pass on cookies, and requests to other services do not keep them.
 
 ### Fixed
 - Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.

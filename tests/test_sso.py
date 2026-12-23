@@ -146,3 +146,12 @@ def test_links_belong_to_one_provider(provider, client):
     assert client.get("/api/auth/status").json()["user"]["oidc_linked"] is False
     assert finish(client, start_link(client)) == "/#/account?linked=1"  # link again there
     assert sso(browser(client)) == "/#/"
+
+
+def test_visitors_do_not_share_cookies_of_the_provider(provider, client):
+    setup_admin(client)
+    sso(browser(client))
+    provider.sub = "2"
+    provider.cookies.clear()
+    sso(browser(client))
+    assert provider.cookies and not any(provider.cookies)

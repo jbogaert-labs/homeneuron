@@ -20,7 +20,6 @@ import sys
 import time
 from pathlib import Path
 
-import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -33,7 +32,7 @@ from . import __version__, appearance, backup, crash, updates
 from .auth import USERNAME_PATTERN, bootstrap_admin, ensure_setup_token, find_user, seal_seeds, users_router
 from .auth import router as auth_router
 from .config import OFFICIAL_REPO, Settings
-from .context import Context, User, ctx, current_user, require_admin, setting_lock
+from .context import Context, User, ctx, current_user, require_admin, setting_lock, web_client
 from .db import DB, DatabaseTooNew, is_disk_full
 from .plugins import PLUGIN_ID, PluginRegistry, fits, install_zip
 from .plugins.usage import build_proxy
@@ -143,7 +142,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
             c.db.close()
 
     app = FastAPI(title="HomeNeuron", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    c = Context(settings=settings, db=DB(settings.db_path, owner=True, copy_first=not INSTALLED), http=httpx.AsyncClient())
+    c = Context(settings=settings, db=DB(settings.db_path, owner=True, copy_first=not INSTALLED), http=web_client())
     c.plugins = PluginRegistry(c)
     app.state.ctx = c
     bootstrap_admin(c)
