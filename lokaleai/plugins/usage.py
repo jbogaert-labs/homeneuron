@@ -238,7 +238,8 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
         if key:
             auth = request.headers.get("authorization", "")
             given = request.headers.get("x-lai-proxy-key") or (auth[7:] if auth.lower().startswith("bearer ") else "")
-            if not secrets.compare_digest(given.encode(), key.encode()):
+            # Headers are read as latin-1. Letters outside ASCII come in as UTF-8 (curl) or as latin-1 (a browser, Python).
+            if not any(secrets.compare_digest(given.encode(enc), key.encode()) for enc in ("latin-1", "utf-8")):
                 return JSONResponse({"error": "HomeNeuron metering proxy: key required"}, status_code=401)
         # The path is already percent-decoded once; a "%" left over (e.g. api%252Fpull) would be decoded again
         # upstream and could reach another endpoint than the one checked here.

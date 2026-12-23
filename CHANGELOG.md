@@ -23,6 +23,7 @@
 - Plugins: without Docker, or without its Compose plugin, an installation says what is missing instead of showing a system error.
 - In a container, the hint for an Ollama that is not reachable no longer asks to open Ollama to the whole network when that is not needed.
 - The one-line install also works when `/tmp` is mounted `noexec`, and the installer looks for Ollama at the address in `LAI_OLLAMA_URL`.
+- A `LAI_PROXY_KEY` with accents or other letters outside ASCII works.
 - The update log no longer shows colour codes.
 - Before two-factor authentication is set up, Running models no longer says that there are no models, and the crash log page no longer keeps loading. Opening an admin page as a viewer goes to the overview.
 - Services: an app that got a name later is listed once under "Used by". The audit log says that an installation started, not that it succeeded. Download sizes follow the language of the interface.
