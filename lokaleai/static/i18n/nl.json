@@ -114,5 +114,13 @@
   "no_ollama_docker": "Ollama is niet bereikbaar. Deze container zoekt Ollama op het adres in LAI_OLLAMA_URL. Ollama zelf moet op meer dan 127.0.0.1 luisteren: zet daar OLLAMA_HOST=0.0.0.0.",
   "docker_run_hint": "Gestart met docker run? Haal de nieuwe image op, verwijder de container (je gegevens blijven in het volume) en start hem opnieuw met dezelfde opties.",
   "err.totp_setup_expired": "Dit instellen is verlopen. Begin opnieuw voor een nieuwe code.",
-  "err.disk_full": "De schijf is vol: dit kon niet worden bewaard. Maak wat plaats vrij en probeer opnieuw."
+  "err.disk_full": "De schijf is vol: dit kon niet worden bewaard. Maak wat plaats vrij en probeer opnieuw.",
+  "err.request_too_large": "Dit is te groot om te versturen",
+  "err.request_timeout": "Versturen duurde te lang. Kijk de verbinding na en probeer opnieuw",
+  "err.timeout": "De server antwoordt niet. Probeer het zo meteen opnieuw",
+  "try_again": "Opnieuw proberen",
+  "type_here": "Typ {name} om te bevestigen",
+  "state": "Toestand",
+  "state_ok": "Werkt",
+  "state_bad": "Antwoordt niet"
 }

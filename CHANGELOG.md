@@ -17,6 +17,8 @@
 - An update checks the free disk space first, and only one install, update or rollback runs at a time.
 - `--uninstall --purge` also deletes the stored settings of catalog services that no longer have containers.
 - User names are no longer case-sensitive when you log in.
+- The app limits the size of a request and how long it may take to arrive. A restart no longer waits for requests that are still open: they get 10 seconds.
+- The metering proxy only answers to local host names while it listens on this machine alone without a key, as Ollama does. Set `LAI_PROXY_KEY` to use another name.
 
 ### Fixed
 - Installer: a full disk no longer leaves half a backup, a stopped app or a database without its latest changes. Damaged backups are never restored.
@@ -30,6 +32,12 @@
 - Models: finished downloads leave the list, "Download anyway" is available after a size check, a download can be cancelled during that check, and free space is not shown when it cannot be measured.
 - Plugin settings with a wrong structure are refused instead of breaking a page, also when they were stored by an older version. One wrong entry does not hide the others.
 - The command line tool names a missing database or unreadable settings file instead of creating an empty database.
+- An unknown address shows a page instead of JSON, and `/healthz` also answers `HEAD` requests of monitoring tools.
+- A slow answer no longer replaces the page or the period you chose after it, a double click sends one request, and requests no longer pile up when the server is slow.
+- Without a connection the app says so and tries again by itself. Logging out is only shown when it worked.
+- Dialogs close when you leave the page, Enter confirms, and Escape puts the keyboard back where it was.
+- Accessibility: better contrast, words for status dots, spoken messages, and a title per page.
+- Numbers follow the language of the interface (4,9 GB in Dutch). The Overview loads faster on a slow connection.
 - A stylesheet that a reverse proxy adds to the page (nginx `sub_filter`) works again. Since 0.6.0 the page was compressed, which kept the proxy from changing it.
 
 ### Security
