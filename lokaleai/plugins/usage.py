@@ -110,6 +110,12 @@ FIELDS = ("ts", "client", "source", "model", "endpoint", "status", "duration_ms"
 LOG_TIMEOUT_S = 20
 LOG_ROWS = 20000  # per round
 LOG_WINDOW_S = 7 * 86400  # after a longer stop, older lines are left alone
+PROXY_ENDED = 20000  # requests of the proxy that are remembered; older ones are looked up in the database
+
+
+def remember_proxied(c: Context, endpoint: str, ended: float) -> None:
+    """Remember a request of the proxy, so the log reader does not take its line for an app on this machine."""
+    c.state.setdefault("proxy_ended", deque(maxlen=PROXY_ENDED)).append((endpoint, ended))
 
 
 def _was_proxied(proxied: dict[str, list[float]], ev: dict) -> bool:
@@ -245,9 +251,9 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
         track = request.method == "POST" and not _is(path, NO_TRACK)
 
         async def count(status: int, tokens: tuple[int | None, int | None] = (None, None)) -> None:
+            ended = time.time()
             if not track:
-                # Not counted, but Ollama logs it: remembered, so the log reader does not take it for a local app.
-                c.state.setdefault("proxy_uncounted", deque(maxlen=5000)).append(("/" + path, time.time()))
+                remember_proxied(c, "/" + path, ended)  # not counted, but Ollama logs it
                 return
             row = {
                 "ts": start,
@@ -256,7 +262,7 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
                 "model": full_name(sniff.model() if sniff else model),
                 "endpoint": "/" + path,
                 "status": status,
-                "duration_ms": round((time.time() - start) * 1000, 1),
+                "duration_ms": round((ended - start) * 1000, 1),
                 "prompt_tokens": tokens[0],
                 "completion_tokens": tokens[1],
             }
@@ -264,6 +270,8 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
                 await asyncio.to_thread(record_many, c, [row])
             except sqlite3.Error as exc:
                 log.warning("request not counted: %s", exc)
+            else:
+                remember_proxied(c, "/" + path, ended)
 
         send = asyncio.create_task(upstream.send(req, stream=True))
         try:
@@ -477,17 +485,23 @@ class UsagePlugin(Plugin):
 
     @staticmethod
     def _proxied(c: Context, since: float) -> dict[str, list[float]]:
-        """{endpoint: [moment it ended]} of the requests that came through the proxy since then."""
+        """{endpoint: [moment it ended]} of the requests that came through the proxy since then. They are in memory;
+        the database has those from before the app started, or from before the oldest one when memory is full."""
+        since -= 3
+        recent = list(c.state.get("proxy_ended") or [])
+        known_from = recent[0][1] if len(recent) >= PROXY_ENDED else c.started
         out: dict[str, list[float]] = {}
-        for r in c.db.report(
-            "SELECT endpoint, ts + COALESCE(duration_ms,0)/1000 AS ended FROM requests WHERE source='proxy' AND ts>?",
-            (since - 86400,),
-        ):
-            if r["ended"] >= since - 3:
-                out.setdefault(r["endpoint"], []).append(r["ended"])
-        for endpoint, ended in list(c.state.get("proxy_uncounted") or []):
-            if ended >= since - 3:
+        for endpoint, ended in recent:
+            if ended >= since:
                 out.setdefault(endpoint, []).append(ended)
+        if since < known_from:
+            for r in c.db.report(
+                "SELECT endpoint, ts + COALESCE(duration_ms,0)/1000 AS ended FROM requests "
+                "WHERE source='proxy' AND ts>? AND ts<?",
+                (since - 86400, known_from),
+            ):
+                if since <= r["ended"] < known_from:
+                    out.setdefault(r["endpoint"], []).append(r["ended"])
         return out
 
     def router(self) -> APIRouter:
