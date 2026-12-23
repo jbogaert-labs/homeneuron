@@ -132,6 +132,7 @@ RAW_HOURS = 48  # samples are kept as measured this long; older data only as hou
 MIN_FREE = 1024 * 1024  # below this much free space the disk counts as full
 PRUNE_ROWS = 5000  # deleted at a time, so the rest of the app never waits long
 MAX_CRASHES = 500
+MAX_BROWSER_CRASHES = 100  # of those: everyone who is logged in can report them
 
 
 class DatabaseTooNew(RuntimeError):
@@ -436,7 +437,9 @@ class DB:
         self.trim_crashes()
 
     def trim_crashes(self) -> None:
-        self.execute(
-            "DELETE FROM crashes WHERE id IN (SELECT id FROM crashes ORDER BY last_ts DESC, id DESC LIMIT -1 OFFSET ?)",
-            (MAX_CRASHES,),
-        )
+        for source, limit in (("browser:%", MAX_BROWSER_CRASHES), ("%", MAX_CRASHES)):
+            self.execute(
+                "DELETE FROM crashes WHERE id IN "
+                "(SELECT id FROM crashes WHERE source LIKE ? ORDER BY last_ts DESC, id DESC LIMIT -1 OFFSET ?)",
+                (source, limit),
+            )

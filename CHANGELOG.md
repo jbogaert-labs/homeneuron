@@ -19,7 +19,7 @@
 
 ### Fixed
 - Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.
-- Cleaning up a lot of old data no longer holds up the app, and the space is given back. The crash log keeps at most 500 different errors.
+- Cleaning up a lot of old data no longer holds up the app, and the space is given back. The crash log keeps at most 500 different errors, of which at most 100 from browsers.
 - An update that needs more than 30 seconds for a large database is no longer taken for a failure.
 - Plugins: without Docker, or without its Compose plugin, an installation says what is missing instead of showing a system error.
 - In a container, the hint for an Ollama that is not reachable no longer asks to open Ollama to the whole network when that is not needed.
