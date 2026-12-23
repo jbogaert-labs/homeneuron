@@ -95,15 +95,21 @@ gezondheidspoort na installeren/bijwerken en voor monitoring. `systemctl is-acti
 
 ## Back-up (CF-back-upintegratie)
 
+Het eenvoudigst: `/opt/lokale-ai/current/venv/bin/lokale-ai backup <map>` maakt één bestand met elk pad hieronder, en
+`tar -xzpf <bestand> -C /` zet het terug (zie [Back-up en terugzetten](install.nl.md#back-up-en-terugzetten)). Pad per pad:
+
 | Pad | Wat | Hoe |
 |---|---|---|
-| `/var/lib/lokale-ai/lokaleai.db` | gebruikers, instellingen, geschiedenis | `sqlite3 lokaleai.db ".backup /doel/lokaleai.db"` (online, veilig terwijl de app draait) |
+| `/var/lib/lokale-ai/lokaleai.db` | gebruikers, instellingen, geschiedenis | `sqlite3 lokaleai.db ".backup /doel/lokaleai.db"` (online, veilig terwijl de app draait; het pakket `sqlite3` is nodig) |
+| `/var/lib/lokale-ai/plugins/` | externe plugins, als je die gebruikt | map kopiëren |
+| `/var/lib/lokale-ai/secret.key` | sleutel voor de MFA-geheimen, alleen zonder `LAI_SECRET_KEY` | bestand kopiëren (0600) |
 | `/etc/lokale-ai.env` | instellingen + geheimen | bestand kopiëren (0640 houden) |
 | `/etc/lokale-ai/` | `units.allow` en `protected` (wat de app mag bedienen), `tls/` (certificaat) | map kopiëren met rechten |
 | `/var/lib/lokale-ai-services/` | catalogusdiensten (compose + `.env` met sleutels, 0600) | bestanden kopiëren; Docker-volumes `lai-<id>_*` bevatten hun gegevens |
 
 Terugzetten: installeer dezelfde versie, stop `lokale-ai`, wis `lokaleai.db-wal` en `lokaleai.db-shm`, zet de
-vier paden terug, start. Zet database en `/etc/lokale-ai.env` altijd samen terug: zonder dezelfde `LAI_SECRET_KEY` zijn de
+paden hierboven terug, doe `chown lokaleai:` op wat in `/var/lib/lokale-ai` komt, start. Laat een standby-machine uit tot de
+eerste uit staat, en zet de database niet op een netwerkschijf (NFS, SMB): SQLite kan ze daar niet veilig vergrendelen. Zet database en `/etc/lokale-ai.env` altijd samen terug: zonder dezelfde `LAI_SECRET_KEY` zijn de
 MFA-sleutels onleesbaar en moet MFA gereset worden.
 
 ## Monitoring (Zabbix / ntfy)

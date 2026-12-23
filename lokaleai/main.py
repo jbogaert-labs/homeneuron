@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import contextlib
 import errno
+import fcntl
 import getpass
 import ipaddress
 import json
@@ -28,12 +29,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, appearance, crash, updates
+from . import __version__, appearance, backup, crash, updates
 from .auth import USERNAME_PATTERN, bootstrap_admin, ensure_setup_token, find_user, seal_seeds, users_router
 from .auth import router as auth_router
 from .config import OFFICIAL_REPO, Settings
 from .context import Context, User, ctx, current_user, require_admin, setting_lock
-from .db import DB, is_disk_full
+from .db import DB, DatabaseTooNew, is_disk_full
 from .plugins import PLUGIN_ID, PluginRegistry, fits, install_zip
 from .plugins.usage import build_proxy
 from .security import Busy
@@ -42,6 +43,8 @@ from .web import SERVER, UPLOADS, LocalNames, Protocol, RequestLimits
 log = logging.getLogger("lokaleai")
 STATIC = Path(__file__).parent / "static"
 MAX_PLUGIN_ZIP = 25 * 1024 * 1024
+# Put here by the installer, which makes a backup of the database before every update.
+INSTALLED = Path(sys.prefix).is_relative_to("/opt/lokale-ai")
 
 
 # Written by the installer when this machine refuses part of the systemd sandbox (shown under Admin > About).
@@ -136,9 +139,11 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(c.state[task], 5)
         await c.http.aclose()
+        with contextlib.suppress(sqlite3.Error):
+            c.db.close()
 
     app = FastAPI(title="HomeNeuron", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    c = Context(settings=settings, db=DB(settings.db_path), http=httpx.AsyncClient())
+    c = Context(settings=settings, db=DB(settings.db_path, owner=True, copy_first=not INSTALLED), http=httpx.AsyncClient())
     c.plugins = PluginRegistry(c)
     app.state.ctx = c
     bootstrap_admin(c)
@@ -366,8 +371,10 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
     @app.get("/healthz")
     async def healthz():
         try:
-            c.db.one("SELECT 1")
+            healthy = c.db.healthy()
         except Exception:  # noqa: BLE001
+            healthy = False
+        if not healthy:
             return JSONResponse({"ok": False, "version": __version__, "db": False}, status_code=503)
         if c.db.disk_full:
             return JSONResponse({"ok": False, "version": __version__, "db": True, "disk": "full"}, status_code=503)
@@ -384,10 +391,18 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
 async def _prune_loop(c: Context) -> None:
     while True:
         try:
-            await asyncio.to_thread(c.db.prune, c.settings.retention_days)
+            await asyncio.to_thread(c.db.prune, c.settings.retention_days, c.settings.audit_days)
         except Exception:  # noqa: BLE001
             log.warning("prune failed", exc_info=True)
         await asyncio.sleep(3600)
+
+
+def _create_user(db: DB, name: str, password: str) -> bool:
+    try:
+        db.execute("INSERT INTO users(username,pw_hash,role,created) VALUES(?,?,?,?)", (name, password, "admin", time.time()))
+    except sqlite3.IntegrityError:
+        return False
+    return True
 
 
 def env_value(text: str) -> str:
@@ -408,7 +423,7 @@ def admin_cli(argv: list[str]) -> int:
     ap.add_argument("user", nargs="?")
     a = ap.parse_args(argv)
     # On an installed box the settings live in /etc/lokale-ai.env (readable for the lokaleai group).
-    env_file = Path(os.environ.get("LAI_ENV_FILE", "/etc/lokale-ai.env"))
+    env_file = backup.env_file()
     if "LAI_DATA_DIR" not in os.environ and env_file.is_file():
         try:
             for line in env_file.read_text().splitlines():
@@ -421,7 +436,11 @@ def admin_cli(argv: list[str]) -> int:
     if not path.is_file():  # never make an empty one here: the command would then seem to work
         print(f"No database at {path}. Set LAI_DATA_DIR to the data directory of the app.", file=sys.stderr)
         return 1
-    db = DB(path)
+    try:
+        db = DB(path)
+    except DatabaseTooNew as exc:
+        print(exc, file=sys.stderr)
+        return 1
     if a.action == "list":
         for r in db.all("SELECT username,role,totp_enabled FROM users ORDER BY id"):
             print(f"{r['username']}\t{r['role']}\tMFA {'on' if r['totp_enabled'] else 'off'}")
@@ -444,10 +463,9 @@ def admin_cli(argv: list[str]) -> int:
             print("Passwords too short or not the same.", file=sys.stderr)
             return 1
         if a.action == "create-admin":
-            db.execute(
-                "INSERT INTO users(username,pw_hash,role,created) VALUES(?,?,?,?)",
-                (a.user, hash_password(pw), "admin", time.time()),
-            )
+            if not _create_user(db, a.user, hash_password(pw)):  # made in the meantime
+                print("User exists; use reset-password.", file=sys.stderr)
+                return 1
         else:
             # Like a reset by an admin: an SSO link made by someone else must not survive it.
             db.execute("UPDATE users SET pw_hash=?, must_change_pw=0, oidc_sub=NULL WHERE id=?", (hash_password(pw), row["id"]))
@@ -492,13 +510,35 @@ class NoQuery(logging.Filter):
         return True
 
 
+def hold_data_dir(path: Path, wait: float = 10):
+    """Keep a lock on the data directory for as long as this process runs. Two apps on one database would both count
+    every request. Waits a little for a version that is just stopping. None when another one keeps running."""
+    path.mkdir(parents=True, exist_ok=True)
+    lock = (path / "lokaleai.lock").open("a")
+    end = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                lock.close()
+                return None
+            time.sleep(0.25)
+        except OSError as exc:  # a file system without locks
+            log.warning("the data directory cannot be locked: %s", exc)
+            return lock
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "admin":
         sys.exit(admin_cli(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "backup":
+        sys.exit(backup.cli(sys.argv[2:]))
     ap = argparse.ArgumentParser(
         prog="lokale-ai",
         description="HomeNeuron web server. Settings come from LAI_* environment variables (see docs/install.md).",
-        epilog="Account recovery: lokale-ai admin --help",
+        epilog="Account recovery: lokale-ai admin --help. Backup: lokale-ai backup --help",
     )
     ap.add_argument("--version", action="version", version=f"HomeNeuron {__version__}")
     ap.parse_args()
@@ -516,7 +556,14 @@ def main() -> None:
             "LAI_PUBLIC_URL is set but LAI_FORWARDED_ALLOW_IPS is not: behind a reverse proxy on another host every "
             "user shares the proxy's address for the login limits. Set LAI_FORWARDED_ALLOW_IPS to the proxy's address."
         )
-    uvicorn.run(create_app(s), host=s.host, port=s.port, proxy_headers=True, forwarded_allow_ips=allow, **SERVER)
+    lock = hold_data_dir(s.data_dir)
+    if lock is None:
+        sys.exit(f"HomeNeuron already runs with the data in {s.data_dir}. Stop that one first.")
+    try:
+        app = create_app(s)
+    except DatabaseTooNew as exc:
+        sys.exit(str(exc))
+    uvicorn.run(app, host=s.host, port=s.port, proxy_headers=True, forwarded_allow_ips=allow, **SERVER)
 
 
 if __name__ == "__main__":

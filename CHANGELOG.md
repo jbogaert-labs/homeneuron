@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `lokale-ai backup` puts the database, settings, keys, plugins and service settings in one file. The installer runs it every day (`LAI_BACKUP_DIR`).
+- `LAI_AUDIT_DAYS` sets how long the audit log is kept.
+
+### Changed
+- Only one app can use a data directory at a time, and an older version refuses a database that a newer one has changed. In Docker a copy of the database is kept before a new version changes it.
+- `/healthz` notices a database that is gone, replaced or not readable.
+
+### Fixed
+- Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.
+- Cleaning up a lot of old data no longer holds up the app, and the space is given back. The crash log keeps at most 500 different errors.
+- An update that needs more than 30 seconds for a large database is no longer taken for a failure.
+
 ## 0.8.0
 
 ### Added

@@ -39,6 +39,7 @@ def test_capitals_in_the_user_name(admin):
 
 
 def test_two_names_that_differ_in_capitals(admin):
+    admin.ctx.db.execute("DROP INDEX users_name")  # a database from before names were unique without capitals
     db = admin.ctx.db
     db.execute(
         "INSERT INTO users(username,pw_hash,role,created) SELECT 'Admin',pw_hash,'viewer',0 FROM users WHERE username='admin'"

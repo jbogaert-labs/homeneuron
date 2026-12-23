@@ -66,6 +66,40 @@ view on a machine with an NVIDIA card and the NVIDIA Container Toolkit, add `--g
 uncomment the GPU block). Everything else works without it. The container cannot install other services: run
 Ollama on the host or in its own container, and set `LAI_OLLAMA_URL` when it is not at `http://127.0.0.1:11434`.
 
+## Backup and restore
+
+`lokale-ai backup` puts everything in one file: the database, the settings with their keys, external plugins, what the
+app may control, the certificate, and the settings of catalog services. The file holds keys, so keep it private. The
+data of catalog services is in Docker volumes (`lai-<name>_*`) and is not part of it; neither are the models of Ollama.
+
+The installer sets up a daily backup in `/var/lib/lokale-ai-backups/daily`, and the newest 7 are kept. That is the same
+machine: set `LAI_BACKUP_DIR` in `/etc/lokale-ai.env` to another disk or a mounted share, or to `off`. By hand:
+`sudo /opt/lokale-ai/current/venv/bin/lokale-ai backup /mnt/backup`.
+
+To restore, also on a new machine: install the same version (or a newer one), then
+
+```bash
+sudo systemctl stop lokale-ai
+sudo rm -f /var/lib/lokale-ai/lokaleai.db-wal /var/lib/lokale-ai/lokaleai.db-shm
+sudo tar -xzpf lokale-ai-<date>.tar.gz -C /
+sudo systemctl start lokale-ai
+```
+
+Did you put back only a copy of the database? Then make it readable for the app with
+`sudo chown lokaleai: /var/lib/lokale-ai/lokaleai.db`.
+
+In Docker, `docker exec lokale-ai lokale-ai backup` writes to `/data/backups`; copy it out with
+`docker cp lokale-ai:/data/backups ./`. Keep your Compose file or `docker run` command too: the settings are in there. To restore:
+
+```bash
+docker stop lokale-ai
+docker run --rm -i -v lokale-ai:/data ghcr.io/jbogaert-labs/lokale-ai:v<version> \
+  sh -c 'rm -f /data/lokaleai.db-wal /data/lokaleai.db-shm && tar -xzf - -C /' < lokale-ai-<date>.tar.gz
+docker start lokale-ai
+```
+
+With Compose the volume has the project name in front: `docker volume ls` shows it.
+
 ## Uninstall
 
 ```bash
@@ -112,7 +146,10 @@ click: the database is backed up first and the previous version comes back autom
 does not start. The update log is shown live. Managed by ClusterForge (`--managed-by clusterforge`): the
 button is locked; update through ClusterForge (see [ClusterForge role](clusterforge.md)). In Docker:
 `docker compose pull && docker compose up -d`. Started with `docker run`? Pull the new image, `docker rm -f
-lokale-ai` (the data stays in the volume) and run the same command with the new version.
+lokale-ai` (the data stays in the volume) and run the same command with the new version. When a new version changes the
+database, it first keeps a copy next to it (`/data/lokaleai.db.v<number>.bak`). An older version refuses a database that a
+newer one has changed: to go back, stop the container, delete `lokaleai.db-wal` and `lokaleai.db-shm`, and put that copy in
+the place of `lokaleai.db`.
 
 ## Appearance
 
@@ -123,7 +160,7 @@ database, so they are part of its backups.
 
 ## Crash log
 
-Admin > Crash log keeps errors from the server, background jobs and the browser for 90 days (on by
+Admin > Crash log keeps errors from the server, background jobs and the browser for 90 days, at most 500 different ones (on by
 default, can be turned off). Export it as JSON or text, or open a pre-filled GitHub issue from an entry.
 Passwords, tokens and keys are masked; check the text before you post it. Nothing is sent by itself.
 
@@ -163,6 +200,8 @@ on the network can claim the admin account first.
 | `LAI_PROXY_KEY` | empty | Key the proxy requires (`Authorization: Bearer <key>` or `X-LAI-Proxy-Key`) |
 | `LAI_PROXY_ALLOW_MANAGE` | `0` | Allow pull/delete/create through the proxy |
 | `LAI_RETENTION_DAYS` | `30` | How many days usage and charts are kept; `0` = for ever |
+| `LAI_AUDIT_DAYS` | `365` | How many days the audit log is kept; `0` = for ever |
+| `LAI_BACKUP_DIR` | `/var/lib/lokale-ai-backups/daily` | Where the daily backup goes; `off` = no daily backup (see [Backup and restore](#backup-and-restore)) |
 | `LAI_SESSION_HOURS` | `12` | Login session length |
 | `LAI_SECURE_COOKIES` | on when `LAI_PUBLIC_URL` is https | Cookies only over HTTPS |
 | `LAI_HSTS` | `0` | HSTS header from the app itself |
