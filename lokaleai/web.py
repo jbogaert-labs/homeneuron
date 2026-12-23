@@ -58,6 +58,9 @@ class Protocol(H11Protocol):
         super().connection_lost(exc)
 
 
+SERVER = {"http": Protocol, "server_header": False, "timeout_graceful_shutdown": STOP_S}  # for uvicorn.run
+
+
 class RequestLimits:
     """Refuses a body that is too large (413) or stops arriving (408). `headers` adds the usual response headers."""
 

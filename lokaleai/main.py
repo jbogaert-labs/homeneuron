@@ -37,7 +37,7 @@ from .db import DB, is_disk_full
 from .plugins import PLUGIN_ID, PluginRegistry, fits, install_zip
 from .plugins.usage import build_proxy
 from .security import Busy
-from .web import STOP_S, UPLOADS, LocalNames, Protocol, RequestLimits
+from .web import SERVER, UPLOADS, LocalNames, Protocol, RequestLimits
 
 log = logging.getLogger("lokaleai")
 STATIC = Path(__file__).parent / "static"
@@ -490,9 +490,6 @@ class NoQuery(logging.Filter):
             a = record.args
             record.args = (a[0], a[1], str(a[2]).split("?", 1)[0], a[3], a[4])
         return True
-
-
-SERVER = {"http": Protocol, "server_header": False, "timeout_graceful_shutdown": STOP_S}
 
 
 def main() -> None:
