@@ -37,6 +37,12 @@ with zipfile.ZipFile(whl) as src, zipfile.ZipFile(whl + ".new", "w", zipfile.ZIP
         data = src.read(name)
         if name == "lokaleai/__init__.py":
             data = re.sub(rb'__version__ = "[^"]+"', f'__version__ = "{version}"'.encode(), data)
+        if name == "lokaleai/main.py" and works == "full":  # changes the database, fills the disk and stops
+            new = data.replace(b"    uvicorn.run(create_app(s)", b"    import shutil\n    create_app(s).state.ctx.db.execute(\"UPDATE users SET username='broken'\")\n"
+                               b"    with open(s.data_dir / 'junk', 'wb') as f:\n        while shutil.disk_usage(s.data_dir).free > 3 << 20:\n            f.write(b'x' * 65536), f.flush()\n"
+                               b"    os._exit(1)\n    uvicorn.run(create_app(s)")
+            assert new != data
+            data = new
         if name == "lokaleai/main.py" and works == "0":
             new = data.replace(b"    uvicorn.run(create_app(s)", b"    create_app(s).state.ctx.db.execute(\"UPDATE users SET username='broken'\")\n"
                                b"    sys.exit(1)\n    uvicorn.run(create_app(s)")
@@ -51,6 +57,7 @@ PY
 }
 variant next 98.0.0 1
 variant broken 99.0.0 0
+variant filler 99.1.0 full
 
 step "A new install that cannot start is undone"
 refused "$B/deploy/install.sh" --set LAI_HOST=192.0.2.1
@@ -110,6 +117,48 @@ up 8195 "$V"
 /opt/lokale-ai/current/deploy/install.sh --rollback
 up 8195 98.0.0
 [[ "$(sql 'SELECT username FROM users')" == changed-later ]] || fail "changes since the update are lost"
+
+step "Only one installer at a time"
+(exec 9>/run/lokale-ai-install.lock && flock 9 && refused "$B/deploy/install.sh")
+up 8195 98.0.0
+
+step "Full disk: a rollback without room for a copy is refused, and leaves nothing half done"
+DATA=/var/lib/lokale-ai
+BACKUPS=/var/lib/lokale-ai-backups
+small() {  # directory, size: the same content on a small file system
+  cp -a "$1" "$W/keep" && mount -t tmpfs -o "size=$2" tmpfs "$1" && cp -a "$W/keep/." "$1/" && rm -rf "$W/keep"
+}
+big() { cp -a "$1" "$W/keep" && umount "$1" && cp -a "$W/keep/." "$1/" && rm -rf "$W/keep"; }
+sql "INSERT INTO settings(key, value) VALUES('test.large', '\"' || hex(randomblob(2500000)) || '\"')"
+n="$(find "$BACKUPS" -mindepth 1 | wc -l)"
+small "$BACKUPS" 4m
+refused /opt/lokale-ai/current/deploy/install.sh --rollback
+up 8195 98.0.0
+[[ "$(sql 'SELECT username FROM users')" == changed-later ]] || fail "database changed by a refused rollback"
+[[ "$(find "$BACKUPS" -mindepth 1 | wc -l)" == "$n" ]] || fail "half a backup was left"
+[[ -z "$(find "$DATA" -name '.backup.*')" ]] || fail "temporary copy was left"
+refused "$W/broken/deploy/install.sh"  # no room: refused before anything changes
+up 8195 98.0.0
+big "$BACKUPS"
+
+step "Full disk during an update: the previous version still comes back, and no change is lost"
+systemctl stop lokale-ai.service
+owner="$(stat -c %u:%g "$DATA")"
+small "$DATA" 60m
+chown "$owner" "$DATA"
+chmod 0750 "$DATA"
+systemctl start lokale-ai.service
+refused "$W/filler/deploy/install.sh"
+up 8195 98.0.0
+[[ "$(readlink -f /opt/lokale-ai/current)" == *98.0.0* ]] || fail "current points at the failed version"
+[[ "$(sql "SELECT username FROM users")" == broken ]] || fail "latest changes in the journal are lost"
+[[ ! -e $DB.restore ]] || fail "half a database was left"
+systemctl stop lokale-ai.service
+rm "$DATA/junk"
+big "$DATA"
+systemctl start lokale-ai.service
+sql "UPDATE users SET username='changed-later'"
+sql "DELETE FROM settings WHERE key='test.large'"
 
 step "--no-firewall is remembered"
 : > "$W/rules"

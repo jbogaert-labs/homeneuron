@@ -11,7 +11,7 @@ start() {
   local -a env=()
   while IFS= read -r l; do [[ $l == LAI_*=* ]] && env+=("$l"); done < /etc/lokale-ai.env
   (cd / && exec setsid env -i PATH="$PATH" INVOCATION_ID=x "${env[@]}" runuser -u lokaleai -- /opt/lokale-ai/current/venv/bin/lokale-ai) \
-    >>/tmp/fake-lokale-ai.log 2>&1 </dev/null &
+    >>/tmp/fake-lokale-ai.log 2>&1 </dev/null 9>&- &
   echo $! > "$PIDF"
 }
 act="" unit=""

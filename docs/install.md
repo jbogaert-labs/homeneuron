@@ -45,7 +45,9 @@ authentication. Delete the file after that. The first administrator is called `a
 
 Roll back to the previous version: `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`. The database goes back to
 the backup that belongs to that version. What changed since then is kept in a backup too, so running `--rollback` again
-returns to where you were. When an update fails, the old version, its settings and its database come back by themselves.
+returns to where you were. Without room for that backup nothing is rolled back; `--rollback --no-backup` goes back anyway
+and drops what changed. When an update fails, the old version, its settings and its database come back by themselves. An
+update needs free space of about three times the size of the database and refuses to start without it.
 
 The installer speaks English or Dutch: it follows `LAI_LANG` or the system locale (`nl_*` gives Dutch), and `--lang en|nl` picks one, also for the one-line install (`sudo bash -s -- --lang nl`).
 Settings without editing the file: `--set LAI_PUBLIC_URL=https://...` (repeatable).

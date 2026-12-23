@@ -2,6 +2,7 @@
 # HomeNeuron installer. Run as root from an unpacked release bundle:
 #   sudo ./deploy/install.sh            # new install or update to this bundle
 #   sudo ./deploy/install.sh --rollback # go back to the previous version
+#   sudo ./deploy/install.sh --rollback --no-backup # the same when the database cannot be copied first (changes are lost)
 #   sudo ./deploy/install.sh --port 8095 --managed-by clusterforge
 #   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
 #   sudo ./deploy/install.sh --no-firewall          # leave ufw alone, also in later updates
@@ -24,6 +25,7 @@ MANAGED=""
 ACTION=install
 FIREWALL=""   # empty = keep the stored choice; 0 = --no-firewall; 1 = --allow-from
 PURGE=0
+NO_BACKUP=0
 ADMIN_USER=""
 WITH_OLLAMA=0
 ALLOW_FROM=""
@@ -48,6 +50,7 @@ while [[ $# -gt 0 ]]; do
     --with-ollama) WITH_OLLAMA=1 ;;
     --verwijder|--uninstall) ACTION=uninstall ;;
     --purge) PURGE=1 ;;
+    --no-backup) NO_BACKUP=1 ;;
     --lang|--taal) shift ;;
     -h|--help)
       if [[ ${LNG,,} == nl* ]]; then
@@ -55,6 +58,7 @@ while [[ $# -gt 0 ]]; do
 HomeNeuron installer. Voer uit als root vanuit een uitgepakte release-bundel:
   sudo ./deploy/install.sh            # nieuwe installatie of update naar deze bundel
   sudo ./deploy/install.sh --rollback # terug naar de vorige versie (alias: --terug)
+  sudo ./deploy/install.sh --rollback --no-backup # hetzelfde als de database niet eerst gekopieerd kan worden (wijzigingen gaan verloren)
   sudo ./deploy/install.sh --port 8095 --managed-by clusterforge
   sudo ./deploy/install.sh --set LAI_OIDC_ISSUER=https://... --set LAI_PUBLIC_URL=https://...
   sudo ./deploy/install.sh --no-firewall          # ufw niet aanraken, ook niet bij latere updates
@@ -67,7 +71,7 @@ MFA of wachtwoord kwijt: sudo -u lokaleai /opt/lokale-ai/current/venv/bin/lokale
 Werkt offline: alle Python-wheels zitten in wheels/. Raakt Ollama en andere diensten niet aan.
 HELP
       else
-        sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+        sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
       fi
       exit 0 ;;
     *) echo "$(t "Unknown option" "Onbekende optie"): $1" >&2; exit 2 ;;
@@ -78,6 +82,11 @@ done
 say() { printf '\033[1;34m[lokale-ai]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[lokale-ai]\033[0m %s\n' "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "$(t "Run as root." "Voer uit als root.")"
+[[ $NO_BACKUP == 0 || $ACTION == rollback ]] || die "$(t "--no-backup only goes with --rollback." "--no-backup kan alleen samen met --rollback.")"
+
+# One installer at a time: a second one would copy, change or restore the same database halfway.
+exec 9>/run/lokale-ai-install.lock
+flock -n 9 || die "$(t "Another install, update or rollback is running. Try again when it is done." "Er loopt al een installatie, update of terugzetting. Probeer het opnieuw als die klaar is.")"
 
 env_get() { grep -E "^$1=" "$ENVF" 2>/dev/null | tail -1 | cut -d= -f2- || true; }
 
@@ -257,6 +266,34 @@ version_of() {  # release directory: the version in it ("" when it cannot be rea
   return 0
 }
 
+# Whether a file is a complete database. Reads it as it is: no journal is used or made next to it.
+db_ok() {
+  "$PY" -c 'import sqlite3, sys, urllib.parse
+db = sqlite3.connect("file:" + urllib.parse.quote(sys.argv[1]) + "?mode=ro&immutable=1", uri=True)
+sys.exit(db.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok")' "$1" >/dev/null 2>&1 </dev/null
+}
+
+free_kb() { df -Pk "$1" | awk 'NR == 2 { print $4 }'; }
+
+# An update needs room for the copy that is made first, for the backup itself, and for a new version that rewrites
+# the database (or for putting the backup back). Checked here, because running out halfway is much worse.
+check_space() {
+  as_svc test -f "$DATA/lokaleai.db" 2>/dev/null || return 0
+  local size need_data need_backup
+  size="$(as_svc sh -c 'du -ck "$1" "$1-wal" 2>/dev/null | tail -1 | cut -f1' sh "$DATA/lokaleai.db")"
+  need_data=$((2 * size + 20480))
+  need_backup=$((size + 1024))
+  install -d -o root -g root -m 0700 "$BACKUPS"
+  if [[ "$(stat -c %d "$DATA")" == "$(stat -c %d "$BACKUPS")" ]]; then need_data=$((need_data + need_backup)); fi
+  if (($(free_kb "$DATA") < need_data)); then
+    die "$(t "Not enough free space in $DATA: $((need_data / 1024)) MB needed. Nothing was changed." "Te weinig vrije ruimte in $DATA: $((need_data / 1024)) MB nodig. Er is niets gewijzigd.")"
+  elif (($(free_kb "$BACKUPS") < need_backup)); then
+    die "$(t "Not enough free space in $BACKUPS: $((need_backup / 1024)) MB needed. Nothing was changed." "Te weinig vrije ruimte in $BACKUPS: $((need_backup / 1024)) MB nodig. Er is niets gewijzigd.")"
+  fi
+}
+
+# Every step is checked by itself: "set -e" does nothing in a function that is called as part of a condition.
+# A backup gets its name only when it is complete, so a half copy can never be restored later.
 backup_db() {
   id "$SVC_USER" >/dev/null 2>&1 || return 0
   if ! as_svc test -f "$DATA/lokaleai.db"; then
@@ -264,28 +301,36 @@ backup_db() {
       || say "$(t "WARNING: $DATA/lokaleai.db is not a file the service user can read; no database backup made." "LET OP: $DATA/lokaleai.db is geen bestand dat de servicegebruiker kan lezen; geen databaseback-up gemaakt.")"
     return 0
   fi
-  install -d -o root -g root -m 0700 "$BACKUPS"
+  install -d -o root -g root -m 0700 "$BACKUPS" || die "Cannot make $BACKUPS"
   [[ "$(stat -c %U "$BACKUPS")" == root && ! -L "$BACKUPS" ]] || die "Unsafe backup directory $BACKUPS"
-  local name tmp
-  name="$(date +%Y%m%d-%H%M%S)"
-  while [[ -e $BACKUPS/$name ]]; do sleep 1; name="$(date +%Y%m%d-%H%M%S)"; done
-  tmp="$(as_svc mktemp "$DATA/.backup.XXXXXX")"
+  # Left behind by a run that was killed.
+  (cd / && as_svc find "$DATA" -mindepth 1 -maxdepth 1 -type f -name '.backup.??????' -delete) || true
+  rm -rf -- "$BACKUPS/.new"
+  local name tmp="" new="$BACKUPS/.new"
   # sqlite's online backup (consistent while the app runs), as the service user, into its own temp file.
-  if as_svc "$PY" - "$DATA/lokaleai.db" "$tmp" <<'PYEOF'
+  if ! { tmp="$(as_svc mktemp "$DATA/.backup.XXXXXX")" \
+    && as_svc "$PY" - "$DATA/lokaleai.db" "$tmp" <<'PYEOF'
 import sqlite3, sys
 src = sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True); dst = sqlite3.connect(sys.argv[2])
 src.backup(dst); dst.close(); src.close()
 PYEOF
-  then :; else
-    as_svc rm -f "$tmp"
+  } || ! install -d -o root -g root -m 0700 "$new" \
+    || ! as_svc cat "$tmp" > "$new/lokaleai.db" \
+    || ! chmod 0600 "$new/lokaleai.db" \
+    || ! db_ok "$new/lokaleai.db"; then
+    [[ -z $tmp ]] || as_svc rm -f "$tmp"
+    rm -rf -- "$new"
+    die "$(t "Database backup failed (disk full, or the database is damaged); nothing was changed." "Databaseback-up mislukt (schijf vol, of de database is beschadigd); er is niets gewijzigd.")"
+  fi
+  as_svc rm -f "$tmp"
+  # Which version this database belongs to: a rollback needs one that the older version can read.
+  if [[ -L $PREFIX/current ]] && ! version_of "$(readlink -f "$PREFIX/current")" > "$new/version"; then
+    rm -rf -- "$new"
     die "$(t "Database backup failed; nothing was changed." "Databaseback-up mislukt; er is niets gewijzigd.")"
   fi
-  install -d -o root -g root -m 0700 "$BACKUPS/$name"
-  as_svc cat "$tmp" > "$BACKUPS/$name/lokaleai.db"
-  as_svc rm -f "$tmp"
-  chmod 0600 "$BACKUPS/$name/lokaleai.db"
-  # Which version this database belongs to: a rollback needs one that the older version can read.
-  if [[ -L $PREFIX/current ]]; then version_of "$(readlink -f "$PREFIX/current")" > "$BACKUPS/$name/version"; fi
+  name="$(date +%Y%m%d-%H%M%S)"
+  while [[ -e $BACKUPS/$name ]]; do sleep 1; name="$(date +%Y%m%d-%H%M%S)"; done
+  mv -T -- "$new" "$BACKUPS/$name" || die "Cannot make $BACKUPS/$name"
   BACKUP="$BACKUPS/$name"
   say "$(t "Database backup" "Databaseback-up"): $BACKUPS/$name"
 }
@@ -337,22 +382,33 @@ list_backups() {
 newest_backup() { list_backups | tail -1; }
 
 # The newest backup that belongs to a version. Backups made before 0.8.0 do not say which version they are of:
-# the newest of those is used when none matches.
+# the newest of those is used when none matches. A damaged one (older installers could leave a half copy) is skipped.
 backup_for() {
-  local d hit="" plain=""
+  local d plain=""
   while IFS= read -r d; do
     [[ -n $d ]] || continue
-    if [[ ! -f $d/version ]]; then plain="$d"; elif [[ -n $1 && "$(cat "$d/version")" == "$1" ]]; then hit="$d"; fi
-  done < <(list_backups)
-  printf '%s' "${hit:-$plain}"
+    if [[ -f $d/version ]]; then
+      if [[ -n $1 && "$(cat "$d/version")" == "$1" ]] && db_ok "$d/lokaleai.db"; then
+        printf '%s' "$d"
+        return 0
+      fi
+    elif [[ -z $plain ]] && db_ok "$d/lokaleai.db"; then
+      plain="$d"
+    fi
+  done < <(list_backups | tac)
+  printf '%s' "$plain"
 }
 
-# Put a backup back: root reads its own copy, the service user writes it into the data dir.
+# Put a backup back: root reads its own copy, the service user writes it into the data dir. The database in use is
+# only replaced when the copy is complete; when that fails it stays as it was, with its journal (it can hold the
+# latest changes).
 restore_db() {
-  [[ -f $1/lokaleai.db ]] || return 0
+  if ! as_svc sh -c 'umask 077; cat > "$1.restore" && sync "$1.restore"' sh "$DATA/lokaleai.db" < "$1/lokaleai.db"; then
+    as_svc rm -f "$DATA/lokaleai.db.restore" || true
+    return 1
+  fi
   # A WAL file left by the newer version must not be replayed onto the older database.
-  as_svc rm -f "$DATA/lokaleai.db-wal" "$DATA/lokaleai.db-shm"
-  as_svc sh -c 'umask 077; cat > "$1.restore" && mv -f "$1.restore" "$1"' sh "$DATA/lokaleai.db" < "$1/lokaleai.db"
+  as_svc sh -c 'rm -f "$1-wal" "$1-shm" && mv -f "$1.restore" "$1"' sh "$DATA/lokaleai.db"
 }
 
 if [[ $ACTION == rollback ]]; then
@@ -360,13 +416,21 @@ if [[ $ACTION == rollback ]]; then
   prev="$(readlink -f "$PREFIX/previous")"
   cur="$(readlink -f "$PREFIX/current")"
   say "$(t "Rolling back" "Terug naar vorige versie:") $(basename "$cur") -> $(basename "$prev")"
-  latest_backup="$(backup_for "$(version_of "$prev")")"
   PY="$(command -v python3)"
+  latest_backup="$(backup_for "$(version_of "$prev")")"
   # What changed since the update stays available: rolling back once more brings it back.
-  (backup_db) || say "$(t "Continuing without a copy of the current database." "Verder zonder kopie van de huidige database.")"
+  # Without that copy the rollback would throw it away, so then it only goes on when asked to.
+  if [[ $NO_BACKUP == 1 ]]; then
+    say "$(t "No copy of the current database is made (--no-backup)." "Er wordt geen kopie van de huidige database gemaakt (--no-backup).")"
+  elif ! (backup_db); then
+    die "$(t "Not rolled back: what changed since the update would be lost. Free some disk space, or add --no-backup to go back without a copy." "Niet teruggezet: wat sinds de update veranderd is, zou verloren gaan. Maak schijfruimte vrij, of voeg --no-backup toe om zonder kopie terug te gaan.")"
+  fi
   systemctl stop lokale-ai.service || true
   if [[ -n $latest_backup ]]; then
-    restore_db "$latest_backup"
+    if ! restore_db "$latest_backup"; then
+      start_service || true
+      die "$(t "The database could not be put back (disk full?). Nothing was changed; the current version runs on." "De database kon niet teruggezet worden (schijf vol?). Er is niets gewijzigd; de huidige versie draait verder.")"
+    fi
     say "$(t "Database restored from" "Database teruggezet uit") $latest_backup"
   else
     say "$(t "No database backup of that version: the current database stays in use." "Geen databaseback-up van die versie: de huidige database blijft in gebruik.")"
@@ -423,6 +487,7 @@ ADMIN_USER="${ADMIN_USER:-admin}"
 # Back up the database before touching anything.
 # The data dir belongs to the service user, so root never reads or writes through it: the service user makes
 # the copy (it can only read what it may read anyway) and streams it into a directory that only root can write.
+check_space
 backup_db
 move_old_backups
 prune_backups
@@ -625,15 +690,19 @@ if ! start_service; then
     # Everything back as it was: the version, its units, the settings, and the database (the new version may have
     # changed it in a way the old one cannot read).
     say "$(t "New version did not come up. Rolling back." "Nieuwe versie kwam niet op. Terug naar de vorige.")"
-    restore_env
-    [[ -z $BACKUP ]] || restore_db "$BACKUP"
+    # The old version comes first and the new one is deleted, so a full disk has room again for the rest.
     ln -sfn "$OLD" "$PREFIX/current"
     if [[ -n $PREV_BEFORE ]]; then ln -sfn "$PREV_BEFORE" "$PREFIX/previous"; else rm -f "$PREFIX/previous"; fi
-    install_units "$OLD"
-    if start_service; then
-      say "$(t "The previous version runs again, with its settings and database." "De vorige versie draait weer, met haar instellingen en database.")"
-    fi
     rm -rf "$REL"
+    restore_env
+    RESTORED=1
+    [[ -z $BACKUP ]] || restore_db "$BACKUP" || RESTORED=0
+    install_units "$OLD"
+    if start_service && [[ $RESTORED == 1 ]]; then
+      say "$(t "The previous version runs again, with its settings and database." "De vorige versie draait weer, met haar instellingen en database.")"
+    elif [[ $RESTORED == 0 ]]; then
+      say "$(t "WARNING: the database could not be put back (disk full?). The previous version was started with the database as the new version left it. The backup is $BACKUP/lokaleai.db: make room, stop lokale-ai, delete lokaleai.db-wal and lokaleai.db-shm in $DATA and copy it there as user $SVC_USER." "LET OP: de database kon niet teruggezet worden (schijf vol?). De vorige versie is gestart met de database zoals de nieuwe versie die achterliet. De back-up is $BACKUP/lokaleai.db: maak ruimte vrij, stop lokale-ai, wis lokaleai.db-wal en lokaleai.db-shm in $DATA en kopieer hem daarheen als gebruiker $SVC_USER.")"
+    fi
     die "$(t "Update failed. See: journalctl -u lokale-ai -n 100" "Update mislukt. Zie: journalctl -u lokale-ai -n 100")"
   fi
   # A new install: undo it, so running the installer again starts from scratch and shows a password that works.
