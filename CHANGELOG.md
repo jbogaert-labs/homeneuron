@@ -5,7 +5,7 @@
 ### Added
 - Your own look under Admin > Appearance: an accent colour from a palette or colour picker, a background picture with adjustable strength that can be switched off, and a logo. Without a choice everything stays as it is.
 - Light, dark or automatic, chosen per browser at the bottom of the menu.
-- The Services page only shows Start, Restart and Stop for units that the app may control, and explains how to add the others.
+- The Services page only shows Start, Restart and Stop for units that the app may control, and explains how to add the others. It says so when the root helper does not run.
 - "Use another account" on the two-factor screen.
 - Unknown or unreadable states are named instead of guessed: a failed check for updates, a metering proxy that does not run, an authenticator secret that no longer matches `LAI_SECRET_KEY`, tokens that were not measured.
 - `LAI_RETENTION_DAYS=0` keeps usage and charts for ever.
@@ -22,13 +22,13 @@
 - Installer: a full disk no longer leaves half a backup, a stopped app or a database without its latest changes. Damaged backups are never restored.
 - Installer: a failed update restores the previous version together with its settings, database and units; a failed first install leaves nothing behind. A port that is in use is refused before anything changes. An address in `LAI_HOST` that does not answer no longer keeps the installer waiting for minutes.
 - Updates: an interrupted update no longer blocks the next one, and "up to date" is only shown when the newest version is known.
-- Services: rows that were added or edited by hand, and services that are only down for a moment, are no longer removed. Renamed services do not come back twice, and changes show at once.
+- Services: rows that were added or edited by hand, and services that are only down for a moment, are no longer removed. Renamed services do not come back twice or lose their unit, and changes show at once.
 - Catalog: a failed reinstall keeps existing data, a port that another program uses no longer counts as an installed service, and what you typed survives a refresh of the page.
 - Metering proxy: a port that is in use no longer stops the app. Failed, aborted and very large requests are counted, and so are apps that call Ollama directly next to the proxy.
-- Usage: a slow or very long Ollama log no longer loses requests.
+- Usage: a slow or very long Ollama log no longer loses requests, and a restart no longer counts the last ones twice.
 - Ollama: embedding models can be loaded, the Load list also works without the Model library plugin, and a connection error gives a clear message.
-- Models: finished downloads leave the list, "Download anyway" is available after a size check, and free space is not shown when it cannot be measured.
-- Plugin settings with a wrong structure are refused instead of breaking a page, also when they were stored by an older version.
+- Models: finished downloads leave the list, "Download anyway" is available after a size check, a download can be cancelled during that check, and free space is not shown when it cannot be measured.
+- Plugin settings with a wrong structure are refused instead of breaking a page, also when they were stored by an older version. One wrong entry does not hide the others.
 - The command line tool names a missing database or unreadable settings file instead of creating an empty database.
 - A stylesheet that a reverse proxy adds to the page (nginx `sub_filter`) works again. Since 0.6.0 the page was compressed, which kept the proxy from changing it.
 
