@@ -196,12 +196,19 @@ def test_crash_log_groups_and_has_a_limit(admin, monkeypatch):
 # ----------------------------------------------------------------- at the same moment --
 def test_log_lines_and_position_are_stored_together(admin):
     c = admin.ctx
+
+    def stored():
+        count = c.db.one("SELECT COUNT(*) FROM requests")[0]
+        return count, c.db.get_setting("usage.log_since"), c.db.get_setting("usage.log_last")
+
     row = {"ts": 1.0, "client": "x", "source": "log"}
     with pytest.raises(sqlite3.IntegrityError):
-        usage.record_many(c, [row, {"ts": 2.0}], 2.0)
-    assert c.db.one("SELECT COUNT(*) FROM requests")[0] == 0 and c.db.get_setting("usage.log_since") is None
-    usage.record_many(c, [row], 2.0)
-    assert c.db.one("SELECT COUNT(*) FROM requests")[0] == 1 and c.db.get_setting("usage.log_since") == 2.0
+        usage.record_many(c, [row, {"ts": 2.0}], (2.0, ["line"]))
+    assert stored() == (0, None, None)
+    usage.record_many(c, [row], (2.0, ["line"]))
+    assert stored() == (1, 2.0, ["line"])
+    usage.record_many(c, [row])  # the proxy: does not touch the position
+    assert stored() == (2, 2.0, ["line"])
 
 
 def test_two_plugins_switched_at_once(admin):

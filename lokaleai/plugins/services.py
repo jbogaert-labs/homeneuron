@@ -15,9 +15,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from ..context import Context, User, ctx, current_user, require_admin, setting_lock
+from ..helper import DENY_RE, failure_text
 from ..helper import call as helper_call
-from ..helper import failure_text
-from . import Plugin
+from . import Plugin, texts_only
 from .detect import CATALOG, LOCAL_CLIENT, all_names, item_names, listening_ports, running_units, suggest, unit_matches
 
 
@@ -44,14 +44,17 @@ class ForgetIn(BaseModel):
 
 async def probe_known(c: Context, ports: set[int]) -> dict[int, bool | None]:
     """Check whether a known port really answers on the known health path (2xx), so a random app on
-    port 8000 is not labelled as vLLM. False: something else answered. None: no answer, or the program says that it
-    has a problem right now (5xx), which tells nothing about what it is."""
+    port 8000 is not labelled as vLLM. False: something else answered. None: no answer, a problem right now (5xx) or
+    a login or key is needed (401, 403), which tells nothing about what it is."""
 
     async def one(item: dict) -> tuple[int, bool | None]:
         try:
             res = await c.http.get(f"http://127.0.0.1:{item['port']}{item['path']}", timeout=3)
             named = item.get("text", "") in res.text[:20000].lower()  # a common port: the page has to say so itself
-            return item["port"], None if res.status_code >= 500 else 200 <= res.status_code < 300 and named
+            return item["port"], None if res.status_code in (
+                401,
+                403,
+            ) or res.status_code >= 500 else 200 <= res.status_code < 300 and named
         except Exception:  # noqa: BLE001
             return item["port"], None
 
@@ -271,9 +274,9 @@ def forget_status(c: Context) -> None:
 
 
 def rows_of(stored: dict) -> list[dict]:
-    """The stored services; anything that is not a row (saved by an older version) is left out."""
+    """The stored services; what is not a row, or not a text where one belongs (older version), is left out."""
     rows = stored.get("services")
-    return [s for s in rows if isinstance(s, dict)] if isinstance(rows, list) else []
+    return [texts_only(s) for s in rows if isinstance(s, dict)] if isinstance(rows, list) else []
 
 
 def local_port(url: str | None) -> int | None:
@@ -345,6 +348,10 @@ class ServicesPlugin(Plugin):
                 "Not started or stopped from here: {units}. To allow it, add the name on a line of its own to "
                 "/etc/lokale-ai/units.allow (as root) and reload this page."
             ),
+            "helper_off": (
+                "Start, Restart and Stop are not available: the root helper does not answer. "
+                "Look at it with: systemctl status lokale-ai-helper"
+            ),
             "action_confirm": "Type the service name to {action} it.",
             "managed_by_lai": "installed by HomeNeuron",
             "http": "HTTP",
@@ -382,6 +389,10 @@ class ServicesPlugin(Plugin):
             "not_allowed": (
                 "Niet van hieruit te starten of stoppen: {units}. Wil je dat wel, zet de naam dan (als root) op een "
                 "eigen regel in /etc/lokale-ai/units.allow en laad deze pagina opnieuw."
+            ),
+            "helper_off": (
+                "Starten, Herstarten en Stoppen kan niet: de root-helper antwoordt niet. "
+                "Bekijk hem met: systemctl status lokale-ai-helper"
             ),
             "action_confirm": "Typ de naam van de dienst om hem te {action}.",
             "managed_by_lai": "geïnstalleerd door HomeNeuron",
@@ -441,7 +452,7 @@ class ServicesPlugin(Plugin):
         * add newly found AI services automatically (known products and AI-looking systemd units),
         * remember the unit's own description and its port, and name client IPs by reverse DNS.
         Anything the admin removed from the list ("dismissed") is never added again; rows the admin added
-        by hand ("manual") are never removed or changed; only what is still empty is filled in. Runs under the
+        ("manual") or changed ("edited") are never removed or changed; only what is still empty is filled in. Runs under the
         services lock, so edits are not lost."""
         async with setting_lock(c, "plugin.services"):
             c.state["services_tidied"] = time.time()
@@ -471,7 +482,7 @@ class ServicesPlugin(Plugin):
             if not (svc.get("url") or svc.get("unit") or svc.get("catalog") or svc.get("manual")):
                 changes.append({"c": "removed_client", "n": svc.get("name")})
                 continue
-            if svc.get("manual") and not IP_RE.match(svc.get("name") or ""):
+            if (svc.get("manual") or svc.get("edited")) and not IP_RE.match(svc.get("name") or ""):
                 keep.append(svc)
                 continue
             unit = svc.get("unit") or ""
@@ -606,15 +617,16 @@ class ServicesPlugin(Plugin):
                     cache["results"] = await self.check_all(c, cache["services"])
                     res = await helper_call(c.settings.helper_socket, {"op": "units"}, timeout=5)
                     cache["units"] = set(res.get("allow") or []) if res.get("ok") else None
+                    cache["words"] = res.get("protected") or []
                     cache["at"], cache["version"] = time.time(), version
                 services, results = cache["services"], [dict(x) for x in cache["results"]]
-                units = cache["units"]
-            await asyncio.to_thread(self._describe, c, services, results, units)
+                units, words = cache["units"], cache["words"]
+            await asyncio.to_thread(self._describe, c, services, results, units, words)
             for svc, res in zip(services, results, strict=False):
                 k = known_item(svc)
                 if k and k["key"] == "ollama":
                     res["used_by"] += await self.ollama_users(c, services)
-            return {"services": results}
+            return {"services": results, "helper": units is not None}
 
         @r.post("/action")
         async def action(body: ActionIn, user: User = Depends(require_admin), c: Context = Depends(ctx)):
@@ -703,9 +715,9 @@ class ServicesPlugin(Plugin):
 
         return r
 
-    def _describe(self, c: Context, services: list[dict], results: list[dict], units: set[str] | None) -> None:
+    def _describe(self, c: Context, services: list[dict], results: list[dict], units: set[str] | None, words: list[str]) -> None:
         """Add what the database knows about each service (runs in a worker thread).
-        units: what the root helper may start and stop; None when the helper does not run."""
+        units: what the root helper may start and stop; None when the helper does not run. words: what it protects."""
         since = time.time() - 86400
         for svc, res in zip(services, results, strict=False):
             row = c.db.report("SELECT AVG(value) AS a FROM samples WHERE series=? AND ts>?", (f"svc.{res['name']}", since))[0]
@@ -723,6 +735,8 @@ class ServicesPlugin(Plugin):
                 )[0]
             res["requests_24h"] = cnt["n"]
             res["protected"] = is_protected(svc, self.config(c).get("protected") or [])
+            if svc.get("unit") and (is_protected({"unit": svc["unit"]}, words) or DENY_RE.fullmatch(svc["unit"])):
+                res["protected"] = True  # the root helper refuses it, whatever is on the list
             can = bool(svc.get("unit") or svc.get("catalog") or adopt_stack(svc)) and not res["protected"]
             # Buttons only for what will work. For a unit that is not on the list the page says how to add it.
             unit = svc.get("unit")

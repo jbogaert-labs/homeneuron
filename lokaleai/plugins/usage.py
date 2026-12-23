@@ -32,7 +32,7 @@ from . import Plugin
 GIN_RE = re.compile(
     r"\[GIN\]\s+(\d{4}/\d{2}/\d{2})\s+-\s+(\d{2}:\d{2}:\d{2})\s+\|\s+(\d{3})\s+\|\s+([\d.µnmsh]+)\s+\|\s+([\w.:\[\]%-]+)\s+\|\s+(\w+)\s+\"([^\"]+)\""
 )
-NOISE_PATHS = {"/api/ps", "/api/tags", "/api/version", "/", "/api/show"}
+NOISE_PATHS = {"/api/ps", "/api/tags", "/api/version", "/", "/api/show", "/v1/models"}
 DUR_RE = re.compile(r"([\d.]+)(h|ms|µs|us|ns|m|s)")
 _UNIT_MS = {"h": 3600000, "m": 60000, "s": 1000, "ms": 1, "µs": 0.001, "us": 0.001, "ns": 0.000001}
 
@@ -135,9 +135,9 @@ def _was_proxied(proxied: dict[str, list[float]], ev: dict) -> bool:
     return True
 
 
-def record_many(c: Context, rows: list[dict], log_read_to: float | None = None) -> None:
+def record_many(c: Context, rows: list[dict], log_read_to: tuple[float, list[str]] | None = None) -> None:
     """Store requests in one transaction (one disk write for a whole round of log lines), together with how far the
-    log was read: when the app stops in between, no line is counted twice."""
+    log was read (the moment, and the lines of that second): when the app stops in between, no line is counted twice."""
     if not rows and log_read_to is None:
         return
     with c.db.transaction() as tx:
@@ -146,7 +146,8 @@ def record_many(c: Context, rows: list[dict], log_read_to: float | None = None) 
             [tuple(row.get(f) for f in FIELDS) for row in rows],
         )
         if log_read_to is not None:
-            tx.execute(SET_SETTING, ("usage.log_since", json.dumps(log_read_to)))
+            for key, value in zip(("usage.log_since", "usage.log_last"), log_read_to, strict=True):
+                tx.execute(SET_SETTING, (key, json.dumps(value)))
 
 
 def record(c: Context, **row) -> None:
@@ -263,6 +264,8 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
 
         async def count(status: int, tokens: tuple[int | None, int | None] = (None, None)) -> None:
             if not track:
+                # Not counted, but Ollama logs it: remembered, so the log reader does not take it for a local app.
+                c.state.setdefault("proxy_uncounted", deque(maxlen=5000)).append(("/" + path, time.time()))
                 return
             row = {
                 "ts": start,
@@ -430,12 +433,14 @@ class UsagePlugin(Plugin):
             )
         except (OSError, ValueError):
             return
-        seen = set(c.state.get("usage_seen", []))
-        new_seen: deque[str] = deque(maxlen=2000)
-        newest, rows = since, []
+        # After a restart: the lines of the last second that was read, which the log gives again.
+        last_lines = c.db.get_setting("usage.log_last") or []
+        seen = set(c.state.get("usage_seen") or last_lines)
+        new_seen: deque[tuple[float, str]] = deque(maxlen=2000)
+        newest, rows, answered = since, [], False
 
         async def read() -> None:
-            nonlocal newest
+            nonlocal newest, answered
             while len(rows) < LOG_ROWS:
                 try:
                     raw = await proc.stdout.readline()
@@ -443,6 +448,7 @@ class UsagePlugin(Plugin):
                     continue
                 if not raw:
                     return
+                answered = True
                 line = raw.decode(errors="replace")
                 ev = parse_gin(line, newest)
                 if not ev or ev["ts"] < int(since):
@@ -450,7 +456,7 @@ class UsagePlugin(Plugin):
                 if proxied is not None and ev["ts"] > now - 3:
                     return  # the proxy may still be writing this one down: next round
                 key = line.strip()
-                new_seen.append(key)
+                new_seen.append((ev["ts"], key))
                 newest = max(newest, ev["ts"])
                 if key in seen or ev["path"] in NOISE_PATHS or ev["method"] in {"HEAD", "OPTIONS"}:
                     continue
@@ -472,13 +478,17 @@ class UsagePlugin(Plugin):
             await asyncio.wait_for(read(), LOG_TIMEOUT_S)
         except TimeoutError:
             log.warning("reading Ollama's log took longer than %s s: going on in the next round", LOG_TIMEOUT_S)
+            if not answered:  # not one line: ask for a shorter period next time, or it would never get further
+                newest = since + (now - since) / 2
         finally:
             if proc.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
                     proc.kill()
             await proc.wait()
-        await asyncio.to_thread(record_many, c, rows, newest if newest != stored else None)
-        c.state["usage_seen"] = list(new_seen)
+        last = [key for ts, key in new_seen if ts == newest]
+        read_to = (newest, last) if (newest, last) != (stored, last_lines) else None
+        await asyncio.to_thread(record_many, c, rows, read_to)
+        c.state["usage_seen"] = [key for _, key in new_seen]
 
     @staticmethod
     def _proxied(c: Context, since: float) -> dict[str, list[float]]:
@@ -490,6 +500,9 @@ class UsagePlugin(Plugin):
         ):
             if r["ended"] >= since - 3:
                 out.setdefault(r["endpoint"], []).append(r["ended"])
+        for endpoint, ended in list(c.state.get("proxy_uncounted") or []):
+            if ended >= since - 3:
+                out.setdefault(endpoint, []).append(ended)
         return out
 
     def router(self) -> APIRouter:

@@ -240,12 +240,17 @@ def ensure_setup_token(c: Context) -> str | None:
     return token
 
 
-def _new_session(c: Context, response: Response, user_id: int, mfa_ok: bool) -> None:
+def _new_session(c: Context, response: Response, user_id: int, mfa_ok: bool, still: tuple[str, str] | None = None) -> bool:
+    """Start a session. Only while the account exists and, with still=(column, value), has the value that was checked."""
     token = secrets.token_urlsafe(32)
     expires = time.time() + c.settings.session_hours * 3600
-    c.db.execute(
-        "INSERT INTO sessions(token,user_id,expires,mfa_ok) VALUES(?,?,?,?)", (token_hash(token), user_id, expires, int(mfa_ok))
+    column, value = still or ("id", user_id)
+    made = c.db.execute(
+        f"INSERT INTO sessions(token,user_id,expires,mfa_ok) SELECT ?,id,?,? FROM users WHERE id=? AND {column}=?",
+        (token_hash(token), expires, int(mfa_ok), user_id, value),
     )
+    if made.rowcount != 1:
+        return False
     response.set_cookie(
         session_cookie_name(c.settings),
         token,
@@ -255,6 +260,7 @@ def _new_session(c: Context, response: Response, user_id: int, mfa_ok: bool) -> 
         secure=c.settings.secure_cookies,
         path="/",
     )
+    return True
 
 
 def _session_hash(request: Request) -> str:
@@ -349,15 +355,25 @@ def login(body: LoginIn, request: Request, response: Response, c: Context = Depe
     if not ok:
         c.db.audit(username[:64], "login_failed", {"ip": ip})
         raise HTTPException(401, "invalid_credentials")
-    attempt.undo()
-    if needs_rehash(row["pw_hash"]):  # older, cheaper hash: upgrade it now that the password is known
+    pw_hash = row["pw_hash"]
+    if needs_rehash(pw_hash):  # older, cheaper hash: upgrade it now that the password is known
         with contextlib.suppress(Busy):  # next login then
-            c.db.execute("UPDATE users SET pw_hash=? WHERE id=?", (hash_password(body.password), row["id"]))
-    _new_session(c, response, row["id"], mfa_ok=not row["totp_enabled"])
+            new = hash_password(body.password)
+            if c.db.execute("UPDATE users SET pw_hash=? WHERE id=? AND pw_hash=?", (new, row["id"], pw_hash)).rowcount:
+                pw_hash = new
+    if not _new_session(c, response, row["id"], mfa_ok=not row["totp_enabled"], still=("pw_hash", pw_hash)):
+        c.db.audit(username[:64], "login_failed", {"ip": ip})  # the account changed in the meantime
+        raise HTTPException(401, "invalid_credentials")
+    attempt.undo()
     if not row["totp_enabled"]:
         _remember_device(c, request, response, row["id"])
     c.db.audit(row["username"], "login", {"ip": ip})
     return {"mfa_required": bool(row["totp_enabled"])}
+
+
+def _use_code(c: Context, user: User, step: int) -> bool:
+    """Store which code was used last. False when this one, or a later one, was stored already."""
+    return c.db.execute("UPDATE users SET totp_last=? WHERE id=? AND totp_last<?", (step, user.id, step)).rowcount == 1
 
 
 @router.post("/mfa")
@@ -372,11 +388,10 @@ def mfa(body: CodeIn, request: Request, response: Response, c: Context = Depends
         attempt.undo()  # no code can be right: say so instead of "wrong code"
         raise HTTPException(409, "mfa_seed_unreadable")
     step = totp_counter(seed, body.code, after=row["totp_last"] or 0) if seed else None
-    if step is None:
+    if step is None or not _use_code(c, user, step):
         c.db.audit(user.username, "mfa_failed", {"ip": client_ip(request)})
         raise HTTPException(401, "invalid_code")
     attempt.undo()
-    c.db.execute("UPDATE users SET totp_last=? WHERE id=?", (step, user.id))
     c.db.execute("UPDATE sessions SET mfa_ok=1 WHERE token=?", (_session_hash(request),))
     _remember_device(c, request, response, user.id)
     return {"ok": True}
@@ -399,7 +414,8 @@ def logout_all(request: Request, response: Response, user: User = Depends(curren
     return {"ok": True}
 
 
-def _check_password(c: Context, user: User, password: str) -> None:
+def _check_password(c: Context, user: User, password: str) -> str:
+    """Raises when the password is wrong. Returns the stored hash that it was compared with."""
     attempt = _Attempt((f"reauth:{user.id}", _MAX_FAILS))
     row = c.db.one("SELECT pw_hash FROM users WHERE id=?", (user.id,))
     try:
@@ -410,6 +426,7 @@ def _check_password(c: Context, user: User, password: str) -> None:
     if not ok:
         raise HTTPException(400, "invalid_credentials")
     attempt.undo()
+    return row["pw_hash"]
 
 
 @router.post("/totp/begin")
@@ -452,10 +469,14 @@ class PasswordIn(BaseModel):
 
 @router.post("/password")
 def change_password(body: PasswordIn, request: Request, user: User = Depends(current_user), c: Context = Depends(ctx)):
-    _check_password(c, user, body.current)
+    checked = _check_password(c, user, body.current)
     if body.new == body.current:  # both from the same request: no timing to hide
         raise HTTPException(400, "password_unchanged")
-    c.db.execute("UPDATE users SET pw_hash=?, must_change_pw=0 WHERE id=?", (hash_password(body.new), user.id))
+    changed = c.db.execute(
+        "UPDATE users SET pw_hash=?, must_change_pw=0 WHERE id=? AND pw_hash=?", (hash_password(body.new), user.id, checked)
+    )
+    if not changed.rowcount:  # changed in the meantime
+        raise HTTPException(400, "invalid_credentials")
     # Other sessions (another browser, a stolen cookie) end with the old password.
     c.db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, _session_hash(request)))
     unlinked = _drop_oidc_link(c, user, "password_changed")
@@ -548,10 +569,9 @@ def oidc_link(body: LinkIn, request: Request, user: User = Depends(current_user)
             attempt.undo()
             raise HTTPException(409, "mfa_seed_unreadable")
         step = totp_counter(seed, body.code, after=row["totp_last"] or 0)
-        if step is None:
+        if step is None or not _use_code(c, user, step):
             raise HTTPException(400, "invalid_code")
         attempt.undo()
-        c.db.execute("UPDATE users SET totp_last=? WHERE id=?", (step, user.id))
     ticket = secrets.token_urlsafe(24)
     tickets = c.state.setdefault("oidc_link_tickets", {})
     for k in [k for k, v in tickets.items() if time.time() - v[1] > 120]:
@@ -664,10 +684,12 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
     if row is None:
         return _login_error("oidc_not_linked")
     resp = RedirectResponse("/#/")
-    resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
     # SSO counts as one factor: an account with MFA still enters its code, unless the operator chose to trust
     # the identity provider's own MFA (LAI_OIDC_TRUST_MFA=1).
-    _new_session(c, resp, row["id"], mfa_ok=not row["totp_enabled"] or c.settings.oidc_trust_mfa)
+    mfa_ok = not row["totp_enabled"] or c.settings.oidc_trust_mfa
+    if not _new_session(c, resp, row["id"], mfa_ok=mfa_ok, still=("oidc_sub", str(sub))):
+        return _login_error("oidc_not_linked")
+    resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
     c.db.audit(row["username"], "login_oidc", {"ip": client_ip(request)})
     return resp
 
@@ -694,8 +716,8 @@ class ResetPasswordIn(BaseModel):
     password: str = Field(min_length=10, max_length=256)
 
 
-def _admins(c: Context) -> int:
-    return c.db.one("SELECT COUNT(*) AS n FROM users WHERE role='admin'")["n"]
+# Part of the change itself, so there is always an administrator left.
+_NOT_LAST_ADMIN = "(role<>'admin' OR (SELECT COUNT(*) FROM users WHERE role='admin')>1)"
 
 
 def _target(c: Context, user_id: int):
@@ -733,8 +755,11 @@ def delete_user(user_id: int, admin: User = Depends(require_admin), c: Context =
     if user_id == admin.id:
         raise HTTPException(400, "cannot_delete_self")
     row = _target(c, user_id)
-    c.db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
-    c.db.execute("DELETE FROM users WHERE id=?", (user_id,))
+    if not c.db.execute(f"DELETE FROM users WHERE id=? AND {_NOT_LAST_ADMIN}", (user_id,)).rowcount:
+        _target(c, user_id)  # gone already: 404
+        raise HTTPException(400, "last_admin")
+    c.db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))  # after the account: no new one can be made
+    c.state.get("totp_pending", {}).pop(user_id, None)
     c.db.audit(admin.username, "user_deleted", {"username": row["username"]})
     return {"ok": True}
 
@@ -742,9 +767,14 @@ def delete_user(user_id: int, admin: User = Depends(require_admin), c: Context =
 @users_router.post("/{user_id}/role")
 def set_role(user_id: int, body: RoleIn, admin: User = Depends(require_admin), c: Context = Depends(ctx)):
     row = _target(c, user_id)
-    if row["role"] == "admin" and body.role != "admin" and (user_id == admin.id or _admins(c) <= 1):
+    if row["role"] == "admin" and body.role != "admin" and user_id == admin.id:
         raise HTTPException(400, "last_admin")
-    c.db.execute("UPDATE users SET role=? WHERE id=?", (body.role, user_id))
+    changed = c.db.execute(
+        f"UPDATE users SET role=? WHERE id=? AND (?='admin' OR {_NOT_LAST_ADMIN})", (body.role, user_id, body.role)
+    )
+    if not changed.rowcount:
+        _target(c, user_id)
+        raise HTTPException(400, "last_admin")
     c.db.audit(admin.username, "user_role", {"username": row["username"], "role": body.role})
     return {"ok": True}
 

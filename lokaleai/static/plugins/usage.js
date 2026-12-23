@@ -24,6 +24,6 @@ export default {
       c.chart(root.querySelector('#req'), tl.requests, span);
       c.chart(root.querySelector('#tok'), tl.tokens, span);
     };
-    c.rangePicker(root.querySelector('#rng'), 24, drawAll); await drawAll(24);
+    await c.rangePicker(root.querySelector('#rng'), 24, drawAll, true);
   },
 };

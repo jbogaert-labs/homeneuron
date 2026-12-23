@@ -3,44 +3,61 @@
 ## Unreleased
 
 ### Added
-- Your own look under Admin > Appearance: an accent colour from a palette or colour picker, a background picture with adjustable strength that can be switched off, and a logo. Without a choice everything stays as it is.
-- Light, dark or automatic, chosen per browser at the bottom of the menu.
-- The Services page only shows Start, Restart and Stop for units that the app may control, and explains how to add the others.
-- "Use another account" on the two-factor screen.
-- Unknown or unreadable states are named instead of guessed: a failed check for updates, a metering proxy that does not run, an authenticator secret that no longer matches `LAI_SECRET_KEY`, tokens that were not measured.
-- `LAI_RETENTION_DAYS=0` keeps usage and charts for ever.
-- The Dutch installation guide has the full table of settings.
 - `lokale-ai backup` puts the database, settings, keys, plugins and service settings in one file. The installer runs it every day (`LAI_BACKUP_DIR`).
 - `LAI_AUDIT_DAYS` sets how long the audit log is kept.
 
 ### Changed
 - Only one app can use a data directory at a time, and an older version refuses a database that a newer one has changed. In Docker a copy of the database is kept before a new version changes it.
 - `/healthz` notices a database that is gone, replaced or not readable.
+
+### Fixed
+- Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.
+- Cleaning up a lot of old data no longer holds up the app, and the space is given back. The crash log keeps at most 500 different errors.
+- An update that needs more than 30 seconds for a large database is no longer taken for a failure.
+
+## 0.8.0
+
+### Added
+- Your own look under Admin > Appearance: an accent colour from a palette or colour picker, a background picture with adjustable strength that can be switched off, and a logo. Without a choice everything stays as it is.
+- Light, dark or automatic, chosen per browser at the bottom of the menu.
+- The Services page only shows Start, Restart and Stop for units that the app may control, and explains how to add the others. It says so when the root helper does not run.
+- "Use another account" on the two-factor screen.
+- Unknown or unreadable states are named instead of guessed: a failed check for updates, a metering proxy that does not run, an authenticator secret that no longer matches `LAI_SECRET_KEY`, tokens that were not measured.
+- `LAI_RETENTION_DAYS=0` keeps usage and charts for ever.
+- The Dutch installation guide has the full table of settings.
+
+### Changed
 - `--no-firewall` and `--allow-from` are stored (`LAI_FIREWALL`, `LAI_ALLOW_FROM`), and later updates keep the choice.
 - `--rollback` restores the database that belongs to the previous version and first makes a backup of the current one, so it can be undone. Without room for that backup it stops; `--rollback --no-backup` goes back anyway.
 - An update checks the free disk space first, and only one install, update or rollback runs at a time.
 - `--uninstall --purge` also deletes the stored settings of catalog services that no longer have containers.
 - User names are no longer case-sensitive when you log in.
+- The app limits the size of a request and how long it may take to arrive. A restart no longer waits for requests that are still open: they get 10 seconds.
+- The metering proxy only answers to local host names while it listens on this machine alone without a key, as Ollama does. Set `LAI_PROXY_KEY` to use another name.
 
 ### Fixed
 - Installer: a full disk no longer leaves half a backup, a stopped app or a database without its latest changes. Damaged backups are never restored.
 - Installer: a failed update restores the previous version together with its settings, database and units; a failed first install leaves nothing behind. A port that is in use is refused before anything changes. An address in `LAI_HOST` that does not answer no longer keeps the installer waiting for minutes.
 - Updates: an interrupted update no longer blocks the next one, and "up to date" is only shown when the newest version is known.
-- Services: rows that were added or edited by hand, and services that are only down for a moment, are no longer removed. Renamed services do not come back twice, and changes show at once.
+- Services: rows that were added or edited by hand, and services that are only down for a moment, are no longer removed. Renamed services do not come back twice or lose their unit, and changes show at once.
 - Catalog: a failed reinstall keeps existing data, a port that another program uses no longer counts as an installed service, and what you typed survives a refresh of the page.
 - Metering proxy: a port that is in use no longer stops the app. Failed, aborted and very large requests are counted, and so are apps that call Ollama directly next to the proxy.
-- Usage: a slow or very long Ollama log no longer loses requests.
-- Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.
-- Cleaning up a lot of old data no longer holds up the app, and the space is given back. The crash log keeps at most 500 different errors.
-- An update that needs more than 30 seconds for a large database is no longer taken for a failure.
+- Usage: a slow or very long Ollama log no longer loses requests, and a restart no longer counts the last ones twice.
 - Ollama: embedding models can be loaded, the Load list also works without the Model library plugin, and a connection error gives a clear message.
-- Models: finished downloads leave the list, "Download anyway" is available after a size check, and free space is not shown when it cannot be measured.
-- Plugin settings with a wrong structure are refused instead of breaking a page, also when they were stored by an older version.
+- Models: finished downloads leave the list, "Download anyway" is available after a size check, a download can be cancelled during that check, and free space is not shown when it cannot be measured.
+- Plugin settings with a wrong structure are refused instead of breaking a page, also when they were stored by an older version. One wrong entry does not hide the others.
 - The command line tool names a missing database or unreadable settings file instead of creating an empty database.
+- An unknown address shows a page instead of JSON, and `/healthz` also answers `HEAD` requests of monitoring tools.
+- A slow answer no longer replaces the page or the period you chose after it, a double click sends one request, and requests no longer pile up when the server is slow.
+- Without a connection the app says so and tries again by itself. Logging out is only shown when it worked.
+- Dialogs close when you leave the page, Enter confirms, and Escape puts the keyboard back where it was.
+- Accessibility: better contrast, words for status dots, spoken messages, and a title per page.
+- Numbers follow the language of the interface (4,9 GB in Dutch). The Overview loads faster on a slow connection.
 - A stylesheet that a reverse proxy adds to the page (nginx `sub_filter`) works again. Since 0.6.0 the page was compressed, which kept the proxy from changing it.
 
 ### Security
 - Hardening of the installer and the plugin system.
+- Account changes that happen at the same moment are handled one after the other.
 
 ## 0.7.0
 

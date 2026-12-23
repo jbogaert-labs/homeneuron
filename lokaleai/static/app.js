@@ -1,5 +1,5 @@
 // HomeNeuron shell: login, navigation, i18n, plugin loader and shared UI helpers.
-import { MODES, applyLook, mode, setMode, shrink } from './look.js';
+import { MODES, applyLook, mode, setMode, shrink, store } from './look.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const main = $('#main');
@@ -8,11 +8,17 @@ applyLook({}); // light or dark at once; the rest follows with the first answer 
 
 // ---------------------------------------------------------------- i18n --
 const LANGS = ['en', 'nl'];
-let lang = localStorage.getItem('lai.lang') || ((navigator.language || 'en').toLowerCase().startsWith('nl') ? 'nl' : 'en');
+let lang = LANGS.includes(store.get('lai.lang')) ? store.get('lai.lang') : (navigator.language || 'en').toLowerCase().startsWith('nl') ? 'nl' : 'en';
 let dict = {};
 async function loadLang() {
   dict = await (await fetch(`/i18n/${lang}.json`)).json();
   document.documentElement.lang = lang;
+}
+// Another language: only kept when its texts really arrived.
+async function switchLang(next) {
+  const old = lang; lang = next;
+  try { await loadLang(); } catch { lang = old; toast(t('err.network')); return; }
+  store.set('lai.lang', lang);
 }
 const t = (k, vars) => {
   let s = dict[k] ?? k;
@@ -23,14 +29,17 @@ const L = (obj) => (obj && (obj[lang] || obj.en)) || '';
 
 // ------------------------------------------------------------- helpers --
 export const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const locale = () => (lang === 'nl' ? 'nl-BE' : 'en-GB');
 const fmt = {
+  // A number with a fixed count of decimals, written as in the language of the interface (4,9 or 4.9).
+  dec(n, digits = 1) { return Number(n).toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits }); },
   bytes(n) {
     if (n == null) return '–';
     const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; n = Number(n);
     while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
-    return `${n.toFixed(n < 10 && i ? 1 : 0)} ${u[i]}`;
+    return `${fmt.dec(n, n < 10 && i ? 1 : 0)} ${u[i]}`;
   },
-  num(n) { return n == null ? '–' : Number(n).toLocaleString(lang === 'nl' ? 'nl-BE' : 'en-GB'); },
+  num(n) { return n == null ? '–' : Number(n).toLocaleString(locale()); },
   // Long durations as "2 d 5 h" / "5 h 52 min" (NL: "2 d 5 u" / "5 u 52 min").
   dur(sec) {
     if (sec == null) return '–';
@@ -40,20 +49,36 @@ const fmt = {
     if (hh) return `${hh} ${h} ${m} min`;
     return m ? `${m} min` : `${sec} s`;
   },
-  ms(n) { if (n == null) return '–'; return n < 1000 ? `${Math.round(n)} ms` : n < 60000 ? `${(n / 1000).toFixed(1)} s` : `${(n / 60000).toFixed(1)} min`; },
-  time(ts) { if (!ts) return '–'; const d = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts); return d.toLocaleString(lang === 'nl' ? 'nl-BE' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' }); },
+  ms(n) { if (n == null) return '–'; return n < 1000 ? `${Math.round(n)} ms` : n < 60000 ? `${fmt.dec(n / 1000)} s` : `${fmt.dec(n / 60000)} min`; },
+  time(ts) { if (!ts) return '–'; const d = typeof ts === 'number' ? new Date(ts * 1000) : new Date(ts); return d.toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' }); },
   ago(ts) { if (!ts) return '–'; const s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? t('just_now') : s < 5400 ? t('min_ago', { n: Math.round(s / 60) }) : s < 172800 ? t('h_ago', { n: Math.round(s / 3600) }) : t('d_ago', { n: Math.round(s / 86400) }); },
 };
 
 export class ApiError extends Error { constructor(status, detail) { super(detail); this.status = status; this.detail = detail; } }
-async function api(path, opts = {}) {
+// The same request twice at the same time (a double click, a slow server that is asked again) is sent once.
+const busy = new Map();
+const GET_TIMEOUT = 60000;
+function api(path, opts = {}) {
+  const read = opts.body === undefined && !opts.form && !opts.method;
+  const key = `${opts.method || (read ? 'GET' : 'POST')} ${path} ${opts.form ? 'form' : JSON.stringify(opts.body)}`;
+  if (busy.has(key)) return busy.get(key);
+  // After a change, what was asked before it may be out of date: ask again rather than share that answer.
+  const fresh = () => { if (!read) for (const k of busy.keys()) if (k.startsWith('GET ')) busy.delete(k); };
+  fresh();
+  const p = send(path, opts, read).finally(() => { if (busy.get(key) === p) busy.delete(key); fresh(); });
+  busy.set(key, p);
+  return p;
+}
+async function send(path, opts, read) {
   const init = { method: opts.method || (opts.body !== undefined || opts.form ? 'POST' : 'GET'), headers: { 'X-LAI': '1' }, credentials: 'same-origin' };
   if (opts.form) init.body = opts.form;
   else if (opts.body !== undefined) { init.body = JSON.stringify(opts.body); init.headers['Content-Type'] = 'application/json'; }
-  let res;
-  try { res = await fetch(path, init); } catch { throw new ApiError(0, 'network'); }
-  let data = null;
-  try { data = await res.json(); } catch { /* empty */ }
+  if (read) init.signal = AbortSignal.timeout?.(GET_TIMEOUT); // a change may take long (loading a model), an answer to read may not
+  let res, data = null;
+  try {
+    res = await fetch(path, init);
+    data = await res.json().catch((e) => { if (e.name === 'TimeoutError') throw e; return null; }); // not JSON: null
+  } catch (e) { throw new ApiError(0, e.name === 'TimeoutError' ? 'timeout' : 'network'); }
   if (!res.ok) {
     // Validation errors (422) come as a list: show them as one translated message.
     const detail = (data && (typeof data.detail === 'string' ? data.detail : res.status === 422 ? 'invalid_input' : data.detail && JSON.stringify(data.detail))) || (res.status === 404 ? 'not_found' : `http_error:${res.status}`);
@@ -85,34 +110,28 @@ function errText(e, tr = t) {
   return d || String(e);
 }
 
-// A new password in a dialog (a password field, never shown in clear like prompt() does).
-function askPassword(message) {
+// One place for every dialog: Enter and the action button say yes; Cancel, Escape and leaving the page say no.
+function modal(html, yes, read = () => true, no = false) {
   return new Promise((resolve) => {
     const d = document.createElement('dialog');
-    d.innerHTML = `<form method="dialog">${field(message, '<input type="password" name="p" minlength="10" maxlength="256" autocomplete="new-password" required>')}<div class="row"><span class="spacer"></span><button type="button" data-x="no">${esc(t('cancel'))}</button><button class="primary" data-x="yes">${esc(t('save'))}</button></div></form>`;
+    d.innerHTML = `<form method="dialog">${html}<div class="row"><span class="spacer"></span><button type="button" data-x="no">${esc(t('cancel'))}</button>${yes}</div></form>`;
     document.body.append(d);
-    const f = $('form', d);
-    const done = (v) => { d.close(); d.remove(); resolve(v); };
-    $('[data-x=no]', d).addEventListener('click', () => done(null));
-    f.addEventListener('submit', (ev) => { ev.preventDefault(); done(f.p.value); });
-    d.addEventListener('cancel', () => { d.remove(); resolve(null); });
-    d.showModal(); f.p.focus();
+    d.setAttribute('aria-label', $('p, label span', d).textContent);
+    let result = no;
+    d.addEventListener('close', () => { d.remove(); resolve(result); });
+    $('[data-x=no]', d).addEventListener('click', () => d.close());
+    $('form', d).addEventListener('submit', (ev) => { ev.preventDefault(); if ($('[data-x=yes]', d).disabled) return; result = read(d); d.close(); });
+    d.showModal(); $('input', d)?.focus();
   });
 }
+const closeDialogs = () => document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+
+// A new password in a dialog (a password field, never shown in clear like prompt() does).
+const askPassword = (message) => modal(field(message, '<input type="password" name="p" minlength="10" maxlength="256" autocomplete="new-password" required>'),
+  `<button class="primary" data-x="yes">${esc(t('save'))}</button>`, (d) => $('input', d).value, null);
 
 // A plain question with Cancel and an action button.
-function confirmBox(message, yes) {
-  return new Promise((resolve) => {
-    const d = document.createElement('dialog');
-    d.innerHTML = `<form method="dialog"><p>${esc(message)}</p><div class="row"><span class="spacer"></span><button type="button" data-x="no">${esc(t('cancel'))}</button><button class="primary" data-x="yes">${esc(yes || t('confirm'))}</button></div></form>`;
-    document.body.append(d);
-    const done = (v) => { d.close(); d.remove(); resolve(v); };
-    $('[data-x=no]', d).addEventListener('click', () => done(false));
-    $('form', d).addEventListener('submit', (ev) => { ev.preventDefault(); done(true); });
-    d.addEventListener('cancel', () => { d.remove(); resolve(false); });
-    d.showModal();
-  });
-}
+const confirmBox = (message, yes) => modal(`<p>${esc(message)}</p>`, `<button class="primary" data-x="yes">${esc(yes || t('confirm'))}</button>`);
 
 // A form field with its label tied to it (a tap on the label focuses the field, screen readers read it out).
 const field = (label, control) => `<label class="f"><span>${esc(label)}</span>${control}</label>`;
@@ -129,23 +148,17 @@ async function copyText(text) {
 }
 
 function confirmTyped(message, expected) {
-  return new Promise((resolve) => {
-    const d = document.createElement('dialog');
-    d.innerHTML = `<p>${esc(message)}</p><p><code>${esc(expected)}</code></p><input class="mono" autocomplete="off"><div class="row"><span class="spacer"></span><button data-x="no">${esc(t('cancel'))}</button><button class="danger" data-x="yes" disabled>${esc(t('confirm'))}</button></div>`;
-    document.body.append(d);
-    const inp = $('input', d); const yes = $('[data-x=yes]', d);
-    inp.addEventListener('input', () => (yes.disabled = inp.value.trim() !== expected));
-    d.addEventListener('click', (ev) => { const x = ev.target.dataset.x; if (x) { d.close(); d.remove(); resolve(x === 'yes'); } });
-    d.addEventListener('cancel', () => { d.remove(); resolve(false); });
-    d.showModal(); inp.focus();
-  });
+  const answer = modal(`<p>${esc(message)}</p><p><code>${esc(expected)}</code></p><input class="mono" autocomplete="off" aria-label="${esc(t('type_here', { name: expected }))}">`,
+    `<button class="danger" data-x="yes" disabled>${esc(t('confirm'))}</button>`);
+  const d = document.body.lastElementChild; const inp = $('input', d);
+  inp.addEventListener('input', () => ($('[data-x=yes]', d).disabled = inp.value.trim() !== expected));
+  return answer;
 }
 
 // ---------------------------------------------------------------- chart --
 // The order keeps neighbours apart for colour-blind eyes too; every colour stands out on the light and the dark panel.
 const COLORS = ['#1f6feb', '#e36209', '#8250df', '#1a7f37', '#d63384', '#0598bc', '#cf222e', '#bf8700', '#57606a', '#2da44e'];
 export function color(i) { return COLORS[i % COLORS.length]; }
-const locale = () => (lang === 'nl' ? 'nl-BE' : 'en-GB');
 // Round axis values: steps of 1, 2, 2.5 or 5 times a power of ten.
 function niceStep(max, parts) {
   const raw = max / parts, p = 10 ** Math.floor(Math.log10(raw));
@@ -230,10 +243,17 @@ function chart(el, series, opts = {}) {
 
 // Tables become one card per row on a phone (app.css): every cell gets the name of its column.
 function labelTables() {
+  // A dot that stands alone says something by its colour only: give it words too.
+  main.querySelectorAll('td > .dot:only-child, .row > .dot:first-child').forEach((dot) => {
+    const good = dot.classList.contains('ok');
+    if (dot.ariaLabel || !(good || dot.classList.contains('bad'))) return;
+    dot.setAttribute('role', 'img'); dot.setAttribute('aria-label', dot.title = t(good ? 'state_ok' : 'state_bad'));
+  });
   main.querySelectorAll('table').forEach((tb) => {
     const head = tb.rows[0]; if (!head?.querySelector('th')) return;
     const names = [...head.cells].map((c) => c.textContent.trim());
     tb.classList.add('rows'); head.classList.add('head');
+    [...head.cells].forEach((c, i) => { if (!names[i]) c.setAttribute('aria-label', t(i ? 'action' : 'state')); });
     [...tb.rows].slice(1).forEach((tr) => [...tr.cells].forEach((td, i) => {
       if (td.colSpan > 1) return;
       if (names[i]) td.dataset.l = names[i];
@@ -244,10 +264,24 @@ function labelTables() {
 }
 new MutationObserver(labelTables).observe(main, { childList: true, subtree: true });
 
-function rangePicker(el, value, onChange) {
+// draw: also show the first choice now (the promise is for that).
+function rangePicker(el, value, onChange, draw = false) {
   const opts = [[1, 'range_1h'], [6, 'range_6h'], [24, 'range_24h'], [168, 'range_7d'], [720, 'range_30d']];
-  el.innerHTML = `<span class="seg">${opts.map(([h, l]) => `<button data-h="${h}" class="${h === value ? 'on' : ''}">${esc(t(l))}</button>`).join('')}</span>`;
-  el.addEventListener('click', (e) => { const h = +e.target.dataset.h; if (!h) return; el.querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.h === h)); onChange(h); });
+  el.innerHTML = `<span class="seg" role="group">${opts.map(([h, l]) => `<button type="button" data-h="${h}" class="${h === value ? 'on' : ''}" aria-pressed="${h === value}">${esc(t(l))}</button>`).join('')}</span>`;
+  // One at a time, and the last choice always wins: a slow answer for 30 days never lands on top of 1 hour.
+  let next = null, running = false;
+  const run = async (h) => {
+    next = h;
+    if (running) return;
+    running = true;
+    try { while (next) { const now = next; next = null; try { await onChange(now); } catch (x) { if (!next) throw x; } } } finally { running = false; }
+  };
+  el.addEventListener('click', (e) => {
+    const h = +e.target.dataset.h; if (!h) return;
+    el.querySelectorAll('button').forEach((b) => { const on = +b.dataset.h === h; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    run(h).catch((x) => { if (el.isConnected) toast(errText(x)); });
+  });
+  return draw ? run(value) : undefined;
 }
 
 // -------------------------------------------------------------- state --
@@ -256,9 +290,11 @@ const state = { secret: '', container: false, user: null, plugins: [], modules: 
 // Timers belong to the page that set them; a page left behind (route changed) cannot add new ones.
 function every(ms, fn, route = state.route) {
   if (route !== state.route) return;
-  state.timers.push(setInterval(() => { if (!document.hidden) fn(); }, ms));
+  state.timers.push({ id: setInterval(() => { if (!document.hidden) fn(); }, ms), fn });
 }
-function clearTimers() { state.timers.forEach(clearInterval); state.timers = []; }
+function clearTimers() { state.timers.forEach((x) => clearInterval(x.id)); state.timers = []; }
+// Back on this tab (or the phone unlocked): fresh numbers at once.
+document.addEventListener('visibilitychange', () => { if (!document.hidden) state.timers.forEach((x) => x.fn()); });
 
 function pluginCtx(p) {
   const pt = (k, vars) => { let s = (p.i18n?.[lang] || p.i18n?.en || {})[k] ?? t(k); for (const [a, b] of Object.entries(vars || {})) s = s.replaceAll(`{${a}}`, b); return s; };
@@ -270,7 +306,9 @@ function pluginCtx(p) {
 
 async function loadModule(p) {
   // ?v= keeps a browser from mixing an old plugin module with a new server after an update.
-  if (!state.modules[p.id]) state.modules[p.id] = (await import(`${p.ui}?v=${encodeURIComponent(state.version)}`)).default;
+  if (!state.modules[p.id]) {
+    try { state.modules[p.id] = (await import(`${p.ui}?v=${encodeURIComponent(state.version)}`)).default; } catch (e) { throw e instanceof TypeError ? new ApiError(0, 'network') : e; }
+  }
   return state.modules[p.id];
 }
 
@@ -295,15 +333,24 @@ function renderNav(active) {
   // During the first steps (own password, two-factor authentication) there is nowhere else to go yet.
   const items = setupStep() ? [] : [['#/', t('overview')], ...state.plugins.filter((p) => p.enabled).map((p) => [`#/p/${p.id}`, L(p.name)]), null,
     ...(state.user.role === 'admin' ? [['#/admin', t('admin')]] : []), ['#/account', t('account')], ['#/about', t('about')]];
-  nav.classList.remove('open');
-  nav.innerHTML = `<div class="top"><div class="brand">${logo()}HomeNeuron<small>${esc(t('tagline'))}</small></div><button id="menu" aria-expanded="false" aria-controls="links">☰ ${esc(t('menu'))}</button></div><div class="links" id="links">${items.map((x) => (x ? `<a href="${x[0]}" class="${active === x[0] ? 'active' : ''}">${esc(x[1])}</a>` : '<div class="sep"></div>')).join('')}<div class="foot"><span>${esc(state.user.username)}</span><span class="spacer"></span><select id="lang" aria-label="${esc(t('language'))}">${LANGS.map((l) => `<option ${l === lang ? 'selected' : ''}>${l}</option>`).join('')}</select><select id="mode" aria-label="${esc(t('mode'))}">${modeOptions()}</select><button id="logout">${esc(t('logout'))}</button></div></div>`;
+  nav.classList.remove('open'); nav.setAttribute('aria-label', t('menu'));
+  nav.innerHTML = `<div class="top"><div class="brand">${logo()}HomeNeuron<small>${esc(t('tagline'))}</small></div><button id="menu" aria-expanded="false" aria-controls="links">☰ ${esc(t('menu'))}</button></div><div class="links" id="links">${items.map((x) => (x ? `<a href="${x[0]}" ${active === x[0] ? 'class="active" aria-current="page"' : ''}>${esc(x[1])}</a>` : '<div class="sep"></div>')).join('')}<div class="foot"><span>${esc(state.user.username)}</span><span class="spacer"></span><select id="lang" aria-label="${esc(t('language'))}">${LANGS.map((l) => `<option ${l === lang ? 'selected' : ''}>${l}</option>`).join('')}</select><select id="mode" aria-label="${esc(t('mode'))}">${modeOptions()}</select><button id="logout">${esc(t('logout'))}</button></div></div>`;
   $('#menu', nav).onclick = (e) => e.currentTarget.setAttribute('aria-expanded', nav.classList.toggle('open'));
-  $('#lang', nav).onchange = async (e) => { lang = e.target.value; localStorage.setItem('lai.lang', lang); await loadLang(); route(); };
+  $('#lang', nav).onchange = async (e) => { await switchLang(e.target.value); route(); };
   $('#mode', nav).onchange = (e) => setMode(e.target.value);
-  $('#logout', nav).onclick = async () => { await api('/api/auth/logout', { body: {}, quiet: true }).catch(() => {}); state.user = null; state.secret = ''; location.hash = '#/login'; };
+  $('#logout', nav).onclick = () => signOut('/api/auth/logout');
+}
+
+// Only signed out when the server says so: without an answer the session still works for whoever sits here next.
+async function signOut(path) {
+  try { await api(path, { body: {}, quiet: true }); } catch (e) { if (e.status !== 401) { toast(errText(e)); return; } }
+  state.user = null; state.secret = ''; clearTimers(); location.hash = '#/login';
+  await start(false).catch(() => {});
 }
 
 // -------------------------------------------------------------- pages --
+// A code from the address (after SSO): only texts that exist, never the words themselves.
+const errParam = () => { const k = new URLSearchParams(location.hash.split('?')[1] || '').get('error'); return !k ? '' : t('err.' + k) !== 'err.' + k ? t('err.' + k) : t('err.failed'); };
 const logo = () => (state.authStatus?.appearance?.logo ? `<img class="logo" src="${esc(state.authStatus.appearance.logo)}" alt="">` : '');
 const modeOptions = () => MODES.map((m) => `<option value="${m}" ${m === mode() ? 'selected' : ''}>${esc(t('mode_' + m))}</option>`).join('');
 
@@ -311,7 +358,7 @@ const modeOptions = () => MODES.map((m) => `<option value="${m}" ${m === mode() 
 function langSwitch() {
   const card = $('.card.login', main); if (!card) return;
   card.insertAdjacentHTML('beforeend', `<p class="muted lang-switch">${LANGS.map((l) => (l === lang ? `<strong>${l.toUpperCase()}</strong>` : `<a href="#" data-lang="${l}">${l.toUpperCase()}</a>`)).join(' · ')}</p>`);
-  card.querySelectorAll('[data-lang]').forEach((a) => (a.onclick = async (e) => { e.preventDefault(); lang = a.dataset.lang; localStorage.setItem('lai.lang', lang); await loadLang(); loginPage(); }));
+  card.querySelectorAll('[data-lang]').forEach((a) => (a.onclick = async (e) => { e.preventDefault(); await switchLang(a.dataset.lang); loginPage(); }));
 }
 
 // Plain HTTP while the session cookie needs HTTPS: do not ask for a password here, show where to go instead.
@@ -347,7 +394,7 @@ async function setupPage(step) {
     $('#later', main).onclick = (e) => { e.preventDefault(); sessionStorage.setItem('lai.mfaLater', '1'); state.secret = ''; location.hash = '#/'; route(); };
     return;
   }
-  box.innerHTML = `<form id="pw">${state.secret ? '' : currentPassword()}${newPasswordFields('n', 'n2', t('new_password'))}<p><button class="primary">${esc(t(both ? 'save_next' : 'save'))}</button></p><div class="err"></div></form>`;
+  box.innerHTML = `<form id="pw">${state.secret ? '' : currentPassword()}${newPasswordFields('n', 'n2', t('new_password'))}<p><button class="primary">${esc(t(both ? 'save_next' : 'save'))}</button></p><div class="err" role="alert"></div></form>`;
   $('form', box).onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target; const err = $('.err', box);
@@ -363,13 +410,13 @@ async function setupPage(step) {
 // Set up (or replace) the authenticator: QR code, link and secret, then a code to confirm.
 async function mfaSetup(box, done, button) {
   const ask = (message = '') => {
-    box.innerHTML = `<form>${currentPassword()}<p><button class="primary">${esc(button || t('mfa_setup'))}</button></p><div class="err">${esc(message)}</div></form>`;
+    box.innerHTML = `<form>${currentPassword()}<p><button class="primary">${esc(button || t('mfa_setup'))}</button></p><div class="err" role="alert">${esc(message)}</div></form>`;
     $('form', box).onsubmit = async (e) => { e.preventDefault(); try { await begin(e.target.p.value); } catch (x) { $('.err', box).textContent = errText(x); } };
   };
   const begin = async (password) => {
     const r = await api('/api/auth/totp/begin', { body: { password } });
     const qr = r.qr ? `<div class="qr"><svg viewBox="0 0 ${+r.qr.size} ${+r.qr.size}" shape-rendering="crispEdges" role="img" aria-label="${esc(t('mfa_qr'))}"><path d="${esc(r.qr.d)}"/></svg></div>` : '';
-    box.innerHTML = `<p>${esc(t('mfa_scan'))}</p>${qr}<p><a class="btn" href="${esc(r.uri)}">${esc(t('mfa_open_app'))}</a></p><p class="muted small">${esc(t('mfa_by_hand'))}</p><p class="row"><code class="secret">${esc(r.secret)}</code><button type="button" id="cp">${esc(t('copy'))}</button></p><form>${field(t('mfa_code'), CODE_INPUT)}<p><button class="primary">${esc(t('verify'))}</button></p><div class="err"></div></form>`;
+    box.innerHTML = `<p>${esc(t('mfa_scan'))}</p>${qr}<p><a class="btn" href="${esc(r.uri)}">${esc(t('mfa_open_app'))}</a></p><p class="muted small">${esc(t('mfa_by_hand'))}</p><p class="row"><code class="secret">${esc(r.secret)}</code><button type="button" id="cp">${esc(t('copy'))}</button></p><form>${field(t('mfa_code'), CODE_INPUT)}<p><button class="primary">${esc(t('verify'))}</button></p><div class="err" role="alert"></div></form>`;
     $('#cp', box).onclick = () => copyText(r.secret);
     $('form', box).onsubmit = async (e) => {
       e.preventDefault();
@@ -386,10 +433,9 @@ async function mfaSetup(box, done, button) {
 function loginPage() {
   const s = state.authStatus;
   if (s.https_only && !window.isSecureContext) { insecurePage(s); return; }
-  const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   if (s.needs_setup) {
     const tok = s.setup_token ? `${field(t('setup_token'), '<input name="tk" required autocomplete="off" class="mono">')}<p class="muted small">${esc(t('setup_token_hint'))}</p>` : '';
-    main.innerHTML = `<div class="card login"><h1>${esc(t('setup_title'))}</h1><p class="muted">${esc(t('setup_text'))}</p><form>${tok}${field(t('username'), '<input name="u" required autocomplete="username">')}${newPasswordFields('p', 'p2', t('password'))}<p><button class="primary">${esc(t('create_admin'))}</button></p><div class="err"></div></form></div>`;
+    main.innerHTML = `<div class="card login"><h1>${esc(t('setup_title'))}</h1><p class="muted">${esc(t('setup_text'))}</p><form>${tok}${field(t('username'), '<input name="u" required autocomplete="username">')}${newPasswordFields('p', 'p2', t('password'))}<p><button class="primary">${esc(t('create_admin'))}</button></p><div class="err" role="alert"></div></form></div>`;
     langSwitch();
     $('form', main).onsubmit = async (e) => {
       e.preventDefault();
@@ -400,14 +446,14 @@ function loginPage() {
     return;
   }
   if (s.mfa_pending) {
-    main.innerHTML = `<div class="card login"><h1>${esc(t('mfa_title'))}</h1><form>${field(t('mfa_code'), CODE_INPUT)}<p><button class="primary">${esc(t('verify'))}</button></p><div class="err"></div></form><p><button id="other">${esc(t('other_account'))}</button></p></div>`;
+    main.innerHTML = `<div class="card login"><h1>${esc(t('mfa_title'))}</h1><form>${field(t('mfa_code'), CODE_INPUT)}<p><button class="primary">${esc(t('verify'))}</button></p><div class="err" role="alert"></div></form><p><button id="other">${esc(t('other_account'))}</button></p></div>`;
     langSwitch();
     $('#other', main).onclick = async () => { try { await api('/api/auth/logout', { body: {}, quiet: true }); await start(); } catch (err) { $('.err', main).textContent = errText(err); } };
     $('form', main).onsubmit = async (e) => { e.preventDefault(); try { await api('/api/auth/mfa', { body: { code: e.target.c.value }, quiet: true }); await start(); } catch (err) { $('.err', main).textContent = errText(err); } };
     return;
   }
   const sso = s.oidc.enabled ? `<p><a class="btn" href="/api/auth/oidc/start">${esc(t('login_with', { name: s.oidc.label }))}</a></p>` : '';
-  main.innerHTML = `<div class="card login"><h1>${logo()}HomeNeuron</h1><p class="muted tagline">${esc(t('tagline'))}</p><form>${field(t('username'), '<input name="u" required autocomplete="username" autofocus>')}${field(t('password'), '<input name="p" type="password" required autocomplete="current-password">')}<p><button class="primary">${esc(t('login'))}</button></p><div class="err">${qs.get('error') ? esc(t('err.' + qs.get('error'))) : ''}</div></form>${sso}</div>`;
+  main.innerHTML = `<div class="card login"><h1>${logo()}HomeNeuron</h1><p class="muted tagline">${esc(t('tagline'))}</p><form>${field(t('username'), '<input name="u" required autocomplete="username" autofocus>')}${field(t('password'), '<input name="p" type="password" required autocomplete="current-password">')}<p><button class="primary">${esc(t('login'))}</button></p><div class="err" role="alert">${esc(errParam())}</div></form>${sso}</div>`;
   langSwitch();
   $('form', main).onsubmit = async (e) => {
     e.preventDefault();
@@ -418,8 +464,10 @@ function loginPage() {
 async function overviewPage(route) {
   main.innerHTML = `<h1>${esc(t('overview'))}</h1><div class="grid" id="ov"></div>`;
   const grid = $('#ov', main);
-  for (const p of state.plugins.filter((x) => x.enabled)) {
-    const mod = await loadModule(p).catch(() => null);
+  const shown = state.plugins.filter((x) => x.enabled);
+  const mods = shown.map((p) => loadModule(p).catch(() => null)); // all at once, shown in their own order
+  for (const [i, p] of shown.entries()) {
+    const mod = await mods[i];
     if (route !== state.route) return;
     if (!mod?.overview) continue;
     const card = document.createElement('div');
@@ -443,12 +491,11 @@ async function pluginPage(id, route) {
 
 async function accountPage() {
   const u = state.user; const s = state.authStatus;
-  const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   main.innerHTML = `<h1>${esc(t('account'))}</h1>
-  ${qs.get('error') ? `<p class="card warn">${esc(t('err.' + qs.get('error')))}</p>` : ''}
+  ${errParam() ? `<p class="card warn" role="alert">${esc(errParam())}</p>` : ''}
   <div class="card"><h2>${esc(t('mfa_title'))}</h2><p>${u.totp_enabled ? `<span class="dot ok"></span>${esc(t('mfa_on'))}` : `<span class="dot warn"></span>${esc(t('mfa_off'))}`}</p><div id="totp"></div></div>
   <div class="card"><h2>${esc(t('password'))}</h2><form id="pw" class="narrow">${field(t('current_password'), '<input name="c" type="password" autocomplete="current-password" required>')}${newPasswordFields('n', 'n2', t('new_password'))}<p><button>${esc(t('save'))}</button></p></form><p><button id="all">${esc(t('logout_all'))}</button></p></div>
-  ${s.oidc.enabled ? `<div class="card"><h2>${esc(s.oidc.label)}</h2><p class="muted">${esc(t('oidc_text'))}</p>${u.oidc_linked ? `<p><span class="dot ok"></span>${esc(t('oidc_linked'))} <button id="unlink">${esc(t('unlink'))}</button></p>` : `<details><summary>${esc(t('oidc_link'))}</summary><p class="muted">${esc(t('oidc_link_hint'))}</p><form id="lnk" class="narrow">${currentPassword()}${u.totp_enabled ? field(t('mfa_code'), CODE_INPUT.replace(' autofocus', '')) : ''}<p><button class="primary">${esc(t('oidc_link'))}</button></p></form><div class="err"></div></details>`}</div>` : ''}`;
+  ${s.oidc.enabled ? `<div class="card"><h2>${esc(s.oidc.label)}</h2><p class="muted">${esc(t('oidc_text'))}</p>${u.oidc_linked ? `<p><span class="dot ok"></span>${esc(t('oidc_linked'))} <button id="unlink">${esc(t('unlink'))}</button></p>` : `<details><summary>${esc(t('oidc_link'))}</summary><p class="muted">${esc(t('oidc_link_hint'))}</p><form id="lnk" class="narrow">${currentPassword()}${u.totp_enabled ? field(t('mfa_code'), CODE_INPUT.replace(' autofocus', '')) : ''}<p><button class="primary">${esc(t('oidc_link'))}</button></p></form><div class="err" role="alert"></div></details>`}</div>` : ''}`;
   const box = $('#totp', main);
   if (!u.totp_enabled) mfaSetup(box, () => start());
   else {
@@ -461,7 +508,7 @@ async function accountPage() {
     if (f.n.value !== f.n2.value) { toast(t('err.password_mismatch')); return; }
     try { const r = await api('/api/auth/password', { body: { current: f.c.value, new: f.n.value } }); toast(t(r.oidc_unlinked ? 'oidc_unlinked_pw' : 'saved')); f.reset(); if (r.oidc_unlinked) await start(); } catch (err) { toast(errText(err)); }
   };
-  $('#all', main).onclick = async () => { await api('/api/auth/logout-all', { body: {}, quiet: true }).catch(() => {}); state.user = null; location.hash = '#/login'; start(false); };
+  $('#all', main).onclick = () => signOut('/api/auth/logout-all');
   const lnk = $('#lnk', main);
   if (lnk) lnk.onsubmit = async (e) => { e.preventDefault(); try { const r = await api('/api/auth/oidc/link', { body: { password: e.target.p.value, code: e.target.c ? e.target.c.value : '' } }); location.href = r.url; } catch (err) { $('.err', lnk.parentElement).textContent = errText(err); } };
   const un = $('#unlink', main); if (un) un.onclick = async () => { try { await api('/api/auth/oidc/unlink', { body: {} }); await start(); } catch (err) { toast(errText(err)); } };
@@ -474,16 +521,23 @@ function adminTabs(active) {
     + (state.user?.totp_enabled ? '' : `<p class="card warn">${esc(t('err.mfa_setup_required'))} <a href="#/account">${esc(t('account'))}</a></p>`);
 }
 
-async function adminPage() {
+// After a restart: load the page again as soon as the app answers.
+function backAgain() {
+  const ask = async () => { if ((await fetch('/healthz', { cache: 'no-store' }).catch(() => null))?.ok) location.reload(); else setTimeout(ask, 1000); };
+  setTimeout(ask, 2000);
+}
+
+async function adminPage(route) {
   main.innerHTML = adminTabs('#/admin') + `<div class="card"><h2>${esc(t('plugins'))}</h2><div id="pls"></div><div id="inst"></div></div><div class="card"><h2>${esc(t('users'))}</h2><div id="users"></div></div><div class="card"><h2>${esc(t('audit'))}</h2><div id="audit"></div></div>`;
   let data;
-  try { data = await api('/api/plugins'); } catch (e) { main.insertAdjacentHTML('beforeend', `<p class="err">${esc(errText(e))}</p>`); return; }
+  try { data = await api('/api/plugins'); } catch (e) { main.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(errText(e))}</p>`); return; }
+  if (route !== state.route) return;
   const pls = $('#pls', main);
   for (const p of data.plugins) {
     const div = document.createElement('div');
     div.className = 'card';
     div.innerHTML = `<div class="row"><strong>${esc(L(p.name))}</strong><span class="chip">${esc(p.version)}</span>${p.builtin ? '' : `<span class="chip">${esc(t('external'))}</span>`}<span class="spacer"></span><label class="row"><input type="checkbox" ${p.enabled ? 'checked' : ''}> ${esc(t('enabled'))}</label></div><p class="muted">${esc(L(p.description))}</p><form></form>`;
-    $('input[type=checkbox]', div).onchange = async (e) => { try { await api(`/api/plugins/${p.id}/enabled`, { body: { enabled: e.target.checked } }); await start(false); toast(t('saved')); } catch (err) { toast(errText(err)); e.target.checked = !e.target.checked; } };
+    $('input[type=checkbox]', div).onchange = async (e) => { try { await api(`/api/plugins/${p.id}/enabled`, { body: { enabled: e.target.checked } }); state.plugins = (await api('/api/plugins')).plugins; renderNav('#/admin'); toast(t('saved')); } catch (err) { toast(errText(err)); e.target.checked = !e.target.checked; } };
     const form = $('form', div);
     if (p.settings_schema.length) {
       form.innerHTML = p.settings_schema.map((f) => {
@@ -513,8 +567,8 @@ async function adminPage() {
   const inst = $('#inst', main);
   if (data.external_allowed) {
     inst.innerHTML = `<h2>${esc(t('install_plugin'))}</h2><form class="row"><input type="file" name="f" accept=".zip" required><button>${esc(t('install'))}</button></form><p class="muted">${esc(t('install_hint'))}</p><button id="restart">${esc(t('restart'))}</button>`;
-    $('form', inst).onsubmit = async (e) => { e.preventDefault(); const fd = new FormData(); fd.append('file', e.target.f.files[0]); try { const r = await api('/api/plugins/install', { form: fd }); toast(t('installed', { id: r.id })); } catch (err) { toast(errText(err)); } };
-    $('#restart', inst).onclick = async () => { try { await api('/api/restart', { body: {} }); toast(t('restarting')); setTimeout(() => location.reload(), 4000); } catch (err) { toast(errText(err)); } };
+    $('form', inst).onsubmit = async (e) => { e.preventDefault(); const zip = e.target.f.files[0]; if (zip.size > 25 * 1024 * 1024) { toast(t('err.zip_too_large')); return; } const fd = new FormData(); fd.append('file', zip); try { const r = await api('/api/plugins/install', { form: fd }); toast(t('installed', { id: r.id })); } catch (err) { toast(errText(err)); } };
+    $('#restart', inst).onclick = async () => { try { await api('/api/restart', { body: {} }); toast(t('restarting')); backAgain(); } catch (err) { toast(errText(err)); } };
   } else inst.innerHTML = `<p class="muted">${esc(t('external_off'))}</p>`;
 
   const ub = $('#users', main);
@@ -522,15 +576,16 @@ async function adminPage() {
     const users = await api('/api/users');
     ub.innerHTML = `<table><tr><th>${esc(t('username'))}</th><th>${esc(t('role'))}</th><th>MFA</th><th>SSO</th><th></th></tr>${users.map((u, i) => `<tr><td>${esc(u.username)}${u.self ? ` <span class="chip">${esc(t('you'))}</span>` : ''}</td><td>${u.self ? esc(t('role_' + u.role)) : `<select data-role="${i}" aria-label="${esc(t('role'))}"><option value="viewer" ${u.role === 'viewer' ? 'selected' : ''}>${esc(t('role_viewer'))}</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>${esc(t('role_admin'))}</option></select>`}</td><td>${u.totp_enabled ? '✓' : '–'}</td><td>${u.linked ? '✓' : '–'}</td><td>${u.self ? '' : `<button data-mfa="${i}" ${u.totp_enabled ? '' : 'disabled'}>${esc(t('reset_mfa'))}</button> <button data-pw="${i}">${esc(t('reset_password'))}</button> <button class="danger" data-del="${i}">${esc(t('delete'))}</button>`}</td></tr>`).join('')}</table>
     <form class="row end">${field(t('username'), '<input name="u" required autocomplete="off">')}${field(t('password'), '<input name="p" type="password" minlength="10" required autocomplete="new-password">')}${field(t('role'), `<select name="r"><option value="viewer">${esc(t('role_viewer'))}</option><option value="admin">${esc(t('role_admin'))}</option></select>`)}<button>${esc(t('add'))}</button></form>`;
-    const act = async (fn) => { try { await fn(); drawUsers(); } catch (err) { toast(errText(err)); drawUsers(); } };
-    ub.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.del]; if (await confirmTyped(t('delete_user_confirm'), u.username)) await api(`/api/users/${u.id}`, { method: 'DELETE' }); })));
-    ub.querySelectorAll('[data-mfa]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.mfa]; if (await confirmTyped(t('reset_mfa_confirm'), u.username)) { await api(`/api/users/${u.id}/reset-mfa`, { body: {} }); toast(t('saved')); } })));
-    ub.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.pw]; const pw = await askPassword(t('reset_password_prompt', { name: u.username })); if (pw) { await api(`/api/users/${u.id}/password`, { body: { password: pw } }); toast(t('saved')); } })));
+    const act = async (fn) => { try { if ((await fn()) !== false) drawUsers(); } catch (err) { toast(errText(err)); drawUsers(); } };
+    ub.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.del]; if (!(await confirmTyped(t('delete_user_confirm'), u.username))) return false; await api(`/api/users/${u.id}`, { method: 'DELETE' }); })));
+    ub.querySelectorAll('[data-mfa]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.mfa]; if (!(await confirmTyped(t('reset_mfa_confirm'), u.username))) return false; await api(`/api/users/${u.id}/reset-mfa`, { body: {} }); toast(t('saved')); })));
+    ub.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => act(async () => { const u = users[+b.dataset.pw]; const pw = await askPassword(t('reset_password_prompt', { name: u.username })); if (!pw) return false; await api(`/api/users/${u.id}/password`, { body: { password: pw } }); toast(t('saved')); })));
     ub.querySelectorAll('[data-role]').forEach((sel) => (sel.onchange = () => act(async () => { const u = users[+sel.dataset.role]; await api(`/api/users/${u.id}/role`, { body: { role: sel.value } }); toast(t('saved')); })));
     $('form', ub).onsubmit = async (e) => { e.preventDefault(); try { await api('/api/users', { body: { username: e.target.u.value, password: e.target.p.value, role: e.target.r.value } }); drawUsers(); } catch (err) { toast(errText(err)); } };
   };
   drawUsers().catch((e) => (ub.textContent = errText(e)));
   const rows = await api('/api/audit?limit=100').catch(() => []);
+  if (route !== state.route) return;
   $('#audit', main).innerHTML = `<table><tr><th>${esc(t('when'))}</th><th>${esc(t('who'))}</th><th>${esc(t('action'))}</th><th></th></tr>${rows.map((r) => `<tr><td>${esc(fmt.time(r.ts))}</td><td>${esc(r.username || '')}</td><td title="${esc(r.action)}">${esc(auditText(r.action))}</td><td class="mono">${auditDetail(r)}</td></tr>`).join('')}</table>`;
 }
 
@@ -670,7 +725,7 @@ async function updatesPage(route) {
     let r;
     try { r = await api(`/api/updates/log?offset=${offset}`, { quiet: true }); } catch (e) {
       // Only no answer at all (or a proxy that finds nobody home) means that the app restarts.
-      $('#lst', box).textContent = [0, 502, 503, 504].includes(e.status) ? t('restarting') : errText(e);
+      $('#lst', box).textContent = isAway(e) ? t('restarting') : errText(e);
       return;
     }
     if (r.offset < offset || logEl.dataset.note) { logEl.textContent = ''; delete logEl.dataset.note; }
@@ -711,8 +766,9 @@ async function crashPage(route) {
   await draw();
 }
 
-async function aboutPage() {
+async function aboutPage(route) {
   const a = await api('/api/about');
+  if (route !== state.route) return;
   const admin = state.user.role === 'admin';
   let upd;
   if (a.managed_by === 'clusterforge') upd = `<p><span class="dot warn"></span>${esc(t('cf_managed'))}</p>`;
@@ -729,12 +785,12 @@ async function aboutPage() {
 
 // -------------------------------------------------------------- router --
 async function route() {
-  clearTimers();
+  clearTimers(); closeDialogs();
   if (state.authStatus) applyLook(state.authStatus.appearance); // also drops a look that was tried but not saved
   const r = ++state.route;
   const h = location.hash.split('?')[0] || '#/';
   if (!state.authStatus) return; // still loading: start() draws the page
-  if (!state.user) { renderNav(); loginPage(); return; }
+  if (!state.user) { document.title = 'HomeNeuron'; renderNav(); loginPage(); return; }
   const pages = ['#/admin', '#/admin/look', '#/admin/updates', '#/admin/crash', '#/account', '#/about'];
   const active = h.startsWith('#/p/') || pages.includes(h) ? (h.startsWith('#/admin') ? '#/admin' : h) : '#/';
   renderNav(active);
@@ -751,9 +807,14 @@ async function route() {
   } catch (e) {
     if (r !== state.route) return;
     if (e instanceof ApiError && e.detail === 'mfa_setup_required') { main.insertAdjacentHTML('afterbegin', `<p class="card">${esc(t('err.mfa_setup_required'))} <a href="#/account">${esc(t('account'))}</a></p>`); return; }
-    main.insertAdjacentHTML('beforeend', `<p class="err">${esc(errText(e))}</p>`);
+    main.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(errText(e))}</p>${e instanceof ApiError && isAway(e) ? `<p><button id="again">${esc(t('try_again'))}</button></p>` : ''}`);
+    if ($('#again', main)) $('#again', main).onclick = () => route();
+  } finally {
+    if (r === state.route) { const h1 = $('h1', main)?.textContent.trim(); document.title = h1 && h1 !== 'HomeNeuron' ? `${h1} · HomeNeuron` : 'HomeNeuron'; }
   }
 }
+// No answer, or a proxy that finds nobody home: worth trying again.
+const isAway = (e) => [0, 502, 503, 504].includes(e.status);
 
 async function start(navigate = true) {
   // After a login the page is a fresh start: the first step or the Overview.
@@ -772,6 +833,25 @@ async function start(navigate = true) {
   await route();
 }
 
-window.addEventListener('hashchange', route);
-await loadLang();
-start().catch((e) => (main.textContent = errText(e)));
+window.addEventListener('hashchange', () => {
+  if (!state.authStatus) return;
+  route();
+  // A new page starts at its top, for the eyes and for the keyboard (the menu itself was drawn again).
+  if (state.user && !main.contains(document.activeElement)) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
+});
+
+// Nothing to show without the first answers. Say so, and try again by itself: often the app only restarts.
+const BOOT = { en: ['No connection to the server. Trying again…', 'Try again'], nl: ['Geen verbinding met de server. Nieuwe poging…', 'Opnieuw proberen'] };
+async function boot() {
+  try {
+    await loadLang();
+    await start();
+  } catch (e) {
+    const away = !(e instanceof ApiError) || isAway(e);
+    const [text, again] = BOOT[lang];
+    main.innerHTML = `<div class="card login"><h1>HomeNeuron</h1><p role="alert">${esc(away ? text : errText(e))}</p><p><button class="primary">${esc(again)}</button></p></div>`;
+    const timer = away ? setTimeout(boot, 5000) : 0;
+    $('button', main).onclick = () => { clearTimeout(timer); boot(); };
+  }
+}
+boot();

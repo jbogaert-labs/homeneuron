@@ -26,7 +26,7 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
 Dat haalt de nieuwste release op, controleert de checksum en start de installer (opties zoals
-`--port 8095` of `--version 0.7.0` komen na `sudo bash -s --`). Op een kale Debian: eerst
+`--port 8095` of `--version 0.8.0` komen na `sudo bash -s --`). Op een kale Debian: eerst
 `apt install curl`; als root laat je `sudo` weg.
 
 ### Offline bundel
@@ -60,7 +60,7 @@ Beheerd door ClusterForge: zie [docs/clusterforge.nl.md](clusterforge.nl.md).
 
 ```bash
 docker run -d --name lokale-ai --restart unless-stopped --network host -v lokale-ai:/data \
-  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.7.0
+  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.8.0
 ```
 
 Of gebruik [`docker-compose.yml`](https://github.com/jbogaert-labs/lokale-ai/blob/main/docker-compose.yml). Voor de
@@ -222,6 +222,24 @@ netwerk eerst het beheerdersaccount kan claimen.
 | `LAI_ALLOW_EXTERNAL_PLUGINS` | `0` | Plugin-zips laten installeren |
 | `LAI_ADMIN_USER` / `LAI_ADMIN_PASSWORD` | leeg | Eerste beheerder zolang er geen gebruikers zijn |
 | `LAI_HELPER_SOCKET` | `/run/lokale-ai-helper/helper.sock` | Socket van de root-helper |
+
+### Achter een reverse proxy
+
+Zet `LAI_PUBLIC_URL` op het adres dat mensen openen en `LAI_FORWARDED_ALLOW_IPS` op het adres van de proxy. In Nginx
+Proxy Manager zijn de standaardinstellingen goed, op de tijdslimiet hieronder na (zet die bij Advanced). Voor gewone nginx:
+
+```nginx
+location / {
+    proxy_pass http://10.0.0.5:8095;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 30m;    # een achtergrond of een plugin; nginx laat zelf 1 MB toe
+    proxy_read_timeout 330s;     # een groot model laden; nginx geeft het zelf na 60 seconden op
+}
+```
+
+De app stuurt de beveiligingskoppen zelf mee, dus de proxy hoeft dat niet te doen. Zet HSTS maar op één van de twee plaatsen.
 
 ### Als de reverse proxy plat ligt
 

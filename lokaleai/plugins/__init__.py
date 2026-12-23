@@ -34,6 +34,9 @@ log = logging.getLogger("lokaleai.plugins")
 PLUGIN_ID = re.compile(r"^[a-z][a-z0-9_-]{1,31}\Z")
 
 
+ROW_TEXTS = ("name", "url", "unit", "client", "used_by", "catalog")  # texts of a row with shape "named"
+
+
 def fits(field: dict[str, Any], value: Any) -> bool:
     """Whether a value has the type (and for json the shape) that the setting declares."""
     kind, shape = field.get("type"), field.get("shape")
@@ -54,11 +57,30 @@ def fits(field: dict[str, Any], value: Any) -> bool:
     if shape in ("objects", "named"):
         if not isinstance(value, list) or not all(isinstance(v, dict) for v in value):
             return False
-        texts = ("name", "url", "unit", "client", "used_by", "catalog")
         return shape == "objects" or all(
-            v.get("name") and all(isinstance(v[k], str) for k in texts if v.get(k) is not None) for v in value
+            v.get("name") and all(isinstance(v[k], str) for k in ROW_TEXTS if v.get(k) is not None) for v in value
         )
     return True
+
+
+def texts_only(row: dict[str, Any]) -> dict[str, Any]:
+    """A row without the values that should be a text but are not."""
+    return {k: v for k, v in row.items() if k not in ROW_TEXTS or v is None or isinstance(v, str)}
+
+
+def usable(field: dict[str, Any], value: Any) -> Any:
+    """What can be used of a stored value (saved by an older version or by hand): only the parts that do not fit are
+    left out, so one wrong entry does not hide the others. The default when nothing of it can be used."""
+    if value is None or fits(field, value):
+        return value
+    shape = field.get("shape")
+    if field.get("type") == "json" and shape == "map" and isinstance(value, dict):
+        return {k: v for k, v in value.items() if fits(field, {k: v})}
+    if field.get("type") == "json" and shape and shape != "map" and isinstance(value, list):
+        if shape == "named":  # a wrong text is left out, the row stays
+            value = [texts_only(x) for x in value if isinstance(x, dict)]
+        return [x for x in value if fits(field, [x])]
+    return field.get("default")
 
 
 class Plugin:
@@ -85,9 +107,7 @@ class Plugin:
 
     def config(self, c: Context) -> dict[str, Any]:
         stored = c.db.get_setting(f"plugin.{self.id}", {}) or {}
-        # A stored value that does not fit (saved by an older version) counts as not set.
-        return {f["key"]: stored[f["key"]] if f["key"] in stored and (stored[f["key"]] is None or fits(f, stored[f["key"]]))
-                else f.get("default") for f in self.settings_schema}  # fmt: skip
+        return {f["key"]: usable(f, stored[f["key"]]) if f["key"] in stored else f.get("default") for f in self.settings_schema}
 
     def manifest(self, enabled: bool) -> dict[str, Any]:
         return {
