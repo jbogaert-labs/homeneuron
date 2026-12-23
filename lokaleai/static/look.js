@@ -3,9 +3,15 @@ const root = document.documentElement;
 const dark = matchMedia('(prefers-color-scheme: dark)');
 let look = {};
 
+// Kept per browser. A browser that blocks storage still gets a working page, it only forgets the choice.
+export const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch { /* not kept */ } },
+};
+
 export const MODES = ['auto', 'light', 'dark'];
-export const mode = () => { const m = localStorage.getItem('lai.mode'); return MODES.includes(m) ? m : 'auto'; };
-export function setMode(m) { localStorage.setItem('lai.mode', m); applyLook(look); }
+export const mode = () => { const m = store.get('lai.mode'); return MODES.includes(m) ? m : 'auto'; };
+export function setMode(m) { store.set('lai.mode', m); applyLook(look); }
 
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 const hex = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
@@ -24,7 +30,7 @@ export function applyLook(next) {
   if (mode() === 'auto') root.removeAttribute('data-mode'); else root.dataset.mode = mode();
   const set = (k, v) => (v ? root.style.setProperty(k, v) : root.style.removeProperty(k));
   const c = look.accent ? rgb(look.accent) : null;
-  const panel = mode() === 'dark' || (mode() === 'auto' && dark.matches) ? rgb('#171b21') : rgb('#ffffff');
+  const panel = mode() === 'dark' || (mode() === 'auto' && dark.matches) ? rgb('#171b21') : rgb('#f6f7f9'); // the least contrast of page and panel
   set('--accent', look.accent);
   set('--link', c && hex(readable(c, panel)));
   set('--on-accent', c && (contrast(c, [255, 255, 255]) >= contrast(c, [17, 17, 17]) ? '#ffffff' : '#111111'));

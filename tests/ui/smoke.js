@@ -11,7 +11,7 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   const p = await b.newPage({ viewport: { width: 1360, height: 900 }, locale: process.env.UI_LANG || 'nl-BE' });
   const errs = [];
   p.on('pageerror', (e) => errs.push(e.message));
-  p.on('console', (m) => m.type() === 'error' && errs.push(m.text()));
+  p.on('console', (m) => m.type() === 'error' && !/status of 502/.test(m.text()) && errs.push(m.text())); // 502: played below
   await p.goto(BASE + '/');
   await p.fill('input[name=u]', 'admin');
   await p.fill('input[name=p]', 'een-lang-wachtwoord');
@@ -135,6 +135,51 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   await p.evaluate(() => { location.hash = '#/about'; });
   await p.waitForSelector('#main .stats');
   await p.unroute('**/api/auth/status');
+  // A slow answer does not land on the page that was opened after it, and the title follows the page.
+  const later = (ms, answer) => async (r) => { await new Promise((ok) => setTimeout(ok, ms)); await (answer ? r.fulfill({ json: answer }) : r.continue()).catch(() => {}); };
+  const go = (hash) => p.evaluate((h) => { location.hash = h; }, hash);
+  await p.route('**/api/about', later(700));
+  await go('#/account'); await p.waitForSelector('#pw');
+  await go('#/about'); await p.waitForTimeout(100); await go('#/account'); await p.waitForTimeout(1100);
+  if (!(await p.$('#pw')) || !(await p.title()).startsWith('Account')) errs.push('a slow page replaced the next one');
+  await p.unroute('**/api/about');
+  // The last chosen period wins, and a period that fails says so.
+  await go('#/p/usage'); await p.waitForSelector('#tbl table');
+  await p.route('**/summary?hours=720', later(600, { clients: [{ client: 'thirty-days', models: [], sources: [] }], proxy: {} }));
+  await p.click('[data-h="720"]'); await p.click('[data-h="1"]'); await p.waitForTimeout(1200);
+  if ((await p.textContent('#tbl')).includes('thirty-days')) errs.push('an earlier period is shown');
+  await p.route('**/summary?hours=6', (r) => r.fulfill({ status: 502, body: '<h1>' }));
+  await p.evaluate(() => { document.querySelector('#toast').hidden = true; });
+  await p.click('[data-h="6"]');
+  await p.waitForSelector('#toast:not([hidden])');
+  await p.unroute('**/summary?hours=720'); await p.unroute('**/summary?hours=6');
+  // A double click is one request.
+  await go('#/admin'); await p.waitForSelector('#users form');
+  let sent = 0;
+  await p.route('**/api/users', async (r) => { if (r.request().method() === 'POST') sent++; await later(300)(r); });
+  await p.fill('#users [name=u]', 'twice'); await p.fill('#users [name=p]', 'een-lang-wachtwoord');
+  await p.dblclick('#users form button'); await p.waitForTimeout(900);
+  if (sent !== 1) errs.push(`double click sent ${sent} requests`);
+  await p.unroute('**/api/users');
+  // Dialogs: named, closed by leaving the page, and Escape puts the keyboard back.
+  await p.click('#users [data-pw]'); await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+  if (!(await p.evaluate(() => document.activeElement.matches('[data-pw]')))) errs.push('focus lost after Escape');
+  await p.click('#users [data-del]');
+  if (!(await p.getAttribute('dialog', 'aria-label')) || !(await p.getAttribute('dialog input', 'aria-label'))) errs.push('dialog without a name');
+  await go('#/about'); await p.waitForTimeout(300);
+  if (await p.$('dialog')) errs.push('dialog left behind on the next page');
+  // Without a connection: still signed in and told so; a page that cannot start explains itself and recovers.
+  await p.route('**/api/auth/logout', (r) => r.fulfill({ status: 502, body: '' }));
+  await p.click('#logout'); await p.waitForTimeout(300);
+  if (!(await p.isVisible('#logout'))) errs.push('looks signed out while the session still works');
+  await p.unroute('**/api/auth/logout');
+  await p.route('**/i18n/*', (r) => r.fulfill({ status: 502, body: '<h1>' }));
+  await p.goto(BASE + '/?offline'); await p.waitForSelector('#main button');
+  await p.unroute('**/i18n/*');
+  await p.click('#main button'); await p.waitForSelector('#ov .card');
+  // Words in the address do not end up on the page.
+  await go('#/account?error=call-this-number'); await p.waitForSelector('#main [role=alert]');
+  if ((await p.textContent('#main')).includes('call-this-number')) errs.push('text from the address is shown');
   // Stuck at the code: another account can be used.
   await p.click('#logout');
   await p.waitForSelector('input[name=u]');

@@ -114,7 +114,8 @@ def install(app, c: Context) -> None:
         crash_id = record_exception(c, f"api:{request.method} {request.url.path}", exc)
         # A warning without traceback: the handler below does not store it a second time.
         logging.getLogger("lokaleai").warning("unhandled error on %s %s (crash #%s)", request.method, request.url.path, crash_id)
-        return JSONResponse({"detail": "internal_error", "crash_id": crash_id}, status_code=500)
+        headers = c.state["headers"](request.url.path) if "headers" in c.state else None
+        return JSONResponse({"detail": "internal_error", "crash_id": crash_id}, status_code=500, headers=headers)
 
     logging.getLogger("lokaleai").addHandler(CrashLogHandler(c))
 

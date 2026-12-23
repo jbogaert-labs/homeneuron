@@ -184,6 +184,24 @@ netwerk eerst het beheerdersaccount kan claimen.
 | `LAI_ADMIN_USER` / `LAI_ADMIN_PASSWORD` | leeg | Eerste beheerder zolang er geen gebruikers zijn |
 | `LAI_HELPER_SOCKET` | `/run/lokale-ai-helper/helper.sock` | Socket van de root-helper |
 
+### Achter een reverse proxy
+
+Zet `LAI_PUBLIC_URL` op het adres dat mensen openen en `LAI_FORWARDED_ALLOW_IPS` op het adres van de proxy. In Nginx
+Proxy Manager zijn de standaardinstellingen goed, op de tijdslimiet hieronder na (zet die bij Advanced). Voor gewone nginx:
+
+```nginx
+location / {
+    proxy_pass http://10.0.0.5:8095;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 30m;    # een achtergrond of een plugin; nginx laat zelf 1 MB toe
+    proxy_read_timeout 330s;     # een groot model laden; nginx geeft het zelf na 60 seconden op
+}
+```
+
+De app stuurt de beveiligingskoppen zelf mee, dus de proxy hoeft dat niet te doen. Zet HSTS maar op één van de twee plaatsen.
+
 ### Als de reverse proxy plat ligt
 
 Met een https-adres in `LAI_PUBLIC_URL` heeft de sessiecookie HTTPS nodig. Aanmelden op `http://<host>:8095`

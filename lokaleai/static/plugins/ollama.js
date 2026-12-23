@@ -15,7 +15,9 @@ async function draw(el, c, compact) {
     }
     html += '</table>';
   }
+  const at = el.contains(document.activeElement) ? document.activeElement.dataset.unload : null; // a refresh keeps the keyboard where it was
   el.innerHTML = html;
+  if (at) [...el.querySelectorAll('[data-unload]')].find((b) => b.dataset.unload === at)?.focus();
   el.querySelectorAll('[data-unload]').forEach((b) => (b.onclick = async () => {
     const name = b.dataset.unload;
     if (!(await c.confirmTyped(c.t('unload_confirm'), name))) return;
@@ -23,7 +25,7 @@ async function draw(el, c, compact) {
   }));
 }
 
-const gb = (v) => `${Number(v).toLocaleString(undefined, { maximumFractionDigits: 1 })} GB`;
+const gb = (c) => (v) => `${c.fmt.num(Math.round(v * 10) / 10)} GB`;
 
 export default {
   async overview(el, c) { await draw(el, c, true); c.every(15000, () => draw(el, c, true).catch(() => {})); },
@@ -43,8 +45,7 @@ export default {
       };
     } else root.querySelector('#load').remove();
     const hist = root.querySelector('#hist');
-    const drawHist = async (h) => { const d = await c.api(`/history?hours=${h}`); const s = {}; for (const [k, v] of Object.entries(d)) s[k.replace('ollama.vram.', '')] = v; c.chart(hist, s, { since: Date.now() / 1000 - h * 3600, until: Date.now() / 1000, yfmt: gb }); };
-    c.rangePicker(root.querySelector('#rng'), 24, drawHist);
-    await drawHist(24);
+    const drawHist = async (h) => { const d = await c.api(`/history?hours=${h}`); const s = {}; for (const [k, v] of Object.entries(d)) s[k.replace('ollama.vram.', '')] = v; c.chart(hist, s, { since: Date.now() / 1000 - h * 3600, until: Date.now() / 1000, yfmt: gb(c) }); };
+    await c.rangePicker(root.querySelector('#rng'), 24, drawHist, true);
   },
 };

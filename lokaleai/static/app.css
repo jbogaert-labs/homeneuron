@@ -3,18 +3,20 @@
   --accent: #1f6feb; --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e; --chip: #eef1f5;
   --radius: 10px; color-scheme: light;
   /* Accent as text and text on the accent: worked out in look.js for a colour of your own. */
-  --link: var(--accent); --on-accent: #fff;
+  --link: #1a62d6; --on-accent: #fff;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-mode=light]) { --bg: #0f1216; --panel: #171b21; --text: #e6e9ed; --muted: #9aa4b1; --line: #2a3039;
-    --accent: #4c8dff; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222831; color-scheme: dark; }
+    --accent: #4c8dff; --link: var(--accent); --on-accent: #111; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222831; color-scheme: dark; }
 }
 /* The same colours, chosen in the menu. */
 :root[data-mode=dark] { --bg: #0f1216; --panel: #171b21; --text: #e6e9ed; --muted: #9aa4b1; --line: #2a3039;
-    --accent: #4c8dff; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222831; color-scheme: dark; }
+    --accent: #4c8dff; --link: var(--accent); --on-accent: #111; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222831; color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
 a { color: var(--link); text-decoration: none; }
+p a:not(.btn, .chip) { text-decoration: underline; }
+.main:focus { outline: none; }
 /* A background picture lies behind everything; text beside the cards gets a panel of its own. */
 .pictured body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--picture) center / cover no-repeat; opacity: var(--picture-strength); }
 .pictured .main :is(h1, h2, p, .tabs):not(.card, .card *, dialog *) { background: var(--panel); border-radius: var(--radius); padding: 6px 12px; width: fit-content; max-width: 100%; }
@@ -95,6 +97,7 @@ input[type=checkbox] { accent-color: var(--accent); }
 .tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
 .bar.wait > div { animation: wait 1.6s ease-in-out infinite; }
 @keyframes wait { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .bar.wait > div { animation: none; opacity: .6; } }
 .chart text { fill: var(--muted); font-size: 11px; }
 .chart .grid line { stroke: var(--line); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
