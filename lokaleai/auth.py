@@ -429,9 +429,7 @@ def logout(request: Request, response: Response, c: Context = Depends(ctx)):
 
 @router.post("/logout-all")
 def logout_all(request: Request, response: Response, user: User = Depends(current_user), c: Context = Depends(ctx)):
-    c.db.execute("DELETE FROM sessions WHERE user_id=?", (user.id,))
-    # "Sign out everywhere" is the answer to a stolen session: an SSO link made with it must not survive.
-    _drop_oidc_link(c, user, "logout_all")
+    _end_sessions(c, user, "logout_all")
     c.db.audit(user.username, "logout_all")
     response.delete_cookie(session_cookie_name(c.settings), path="/", secure=c.settings.secure_cookies)
     return {"ok": True}
@@ -506,21 +504,22 @@ def change_password(
     if not changed.rowcount:  # changed in the meantime
         raise HTTPException(400, "invalid_credentials")
     # Other sessions (another browser) end with the old password, and so does a copy of this browser's cookie.
-    c.db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, _session_hash(request)))
+    unlinked = _end_sessions(c, user, "password_changed", keep=_session_hash(request))
     _renew_session(c, request, response)
-    unlinked = _drop_oidc_link(c, user, "password_changed")
     c.db.audit(user.username, "password_changed")
     return {"ok": True, "oidc_unlinked": unlinked}
 
 
-def _drop_oidc_link(c: Context, user: User, why: str) -> bool:
-    """Remove the SSO link (it may have been made with a stolen session). Linking again needs the password."""
-    row = c.db.one("SELECT oidc_sub FROM users WHERE id=?", (user.id,))
-    if not row or not row["oidc_sub"]:
-        return False
-    c.db.execute("UPDATE users SET oidc_sub=NULL WHERE id=?", (user.id,))
-    c.db.audit(user.username, "oidc_unlinked", {"reason": why})
-    return True
+def _end_sessions(c: Context, user: User, why: str, keep: str = "") -> bool:
+    """End the sessions of this account, except `keep`, and remove its SSO link (it may have been made with a stolen
+    session; linking again needs the password). Both at once: otherwise an SSO login in between would stay.
+    Returns whether there was a link."""
+    with c.db.transaction() as tx:
+        tx.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, keep))
+        linked = tx.execute("UPDATE users SET oidc_sub=NULL WHERE id=? AND oidc_sub IS NOT NULL", (user.id,)).rowcount
+    if linked:
+        c.db.audit(user.username, "oidc_unlinked", {"reason": why})
+    return bool(linked)
 
 
 # ---------------------------------------------------------------- OIDC ----
@@ -558,9 +557,10 @@ def _redirect_uri(c: Context) -> str:
     return c.settings.public_url.rstrip("/") + "/api/auth/oidc/callback"
 
 
-def _pending_seal(c: Context, state: str, verifier: str, link_user: int | None) -> str:
-    """The SSO login in progress lives in a sealed cookie, not in server memory: nothing to fill up or push out."""
-    data = {"s": state, "v": verifier, "u": link_user, "t": int(time.time())}
+def _pending_seal(c: Context, state: str, verifier: str, link: str | None) -> str:
+    """The SSO login in progress lives in a sealed cookie, not in server memory: nothing to fill up or push out.
+    link: the session (hash) that wants to link its account, or None to log in."""
+    data = {"s": state, "v": verifier, "u": link, "t": int(time.time())}
     return seal(json.dumps(data), "oidc|" + _server_key(c))
 
 
@@ -653,7 +653,7 @@ async def oidc_start(request: Request, ticket: str = "", c: Context = Depends(ct
     # The state is bound to this browser: a callback link started by someone else is refused.
     resp.set_cookie(
         OIDC_COOKIE,
-        _pending_seal(c, state, verifier, link_user.id if link_user else None),
+        _pending_seal(c, state, verifier, _session_hash(request) if link_user else None),
         max_age=OIDC_MAX_AGE,
         httponly=True,
         samesite="lax",
@@ -693,12 +693,16 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
     if not sub:
         return _login_error("oidc_userinfo")
     if pend["u"]:
-        # Explicit link from a logged-in local account (the same one that started it). Never creates accounts.
+        # Explicit link from a logged-in local account, by the session that started it and still exists. Never creates
+        # accounts.
         user = optional_user(request)
-        if user is None or user.id != pend["u"]:
+        if user is None or pend["u"] != _session_hash(request):
             return _login_error("oidc_state")
         try:
-            cur = c.db.execute("UPDATE users SET oidc_sub=? WHERE id=? AND oidc_sub IS NULL", (str(sub), user.id))
+            cur = c.db.execute(
+                "UPDATE users SET oidc_sub=? WHERE id=(SELECT user_id FROM sessions WHERE token=?) AND oidc_sub IS NULL",
+                (str(sub), pend["u"]),
+            )
             if getattr(cur, "rowcount", 1) == 0:
                 raise sqlite3.IntegrityError("already linked")
         except sqlite3.IntegrityError:

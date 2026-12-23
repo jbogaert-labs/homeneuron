@@ -12,6 +12,7 @@
 - Open WebUI, when newly installed from the Plugins page, listens on this machine only. The guide explains how to open it from another computer. Existing installations keep their setting.
 - Setting up two-factor authentication, or a new authenticator, logs out your other browsers, like a new password does.
 - The session gets a new key after the two-factor code and after a new password.
+- Linking your account to SSO is finished in the same session that started it.
 
 ### Fixed
 - Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.
