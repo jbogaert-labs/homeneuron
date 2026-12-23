@@ -1,7 +1,6 @@
-import time
 
 from lokaleai.security import hash_password, totp_now, verify_password, verify_totp
-from tests.conftest import setup_admin
+from tests.conftest import last_code, setup_admin
 
 
 def test_password_hash_roundtrip():
@@ -154,7 +153,7 @@ def test_oidc_link_and_login(client, settings, monkeypatch):
 
     # With MFA on, an SSO login still asks for the code.
     secret = client.post("/api/auth/totp/begin", json={"password": "long enough pw"}).json()["secret"]
-    assert client.post("/api/auth/totp/confirm", json={"code": totp_now(secret, time.time() - 30)}).status_code == 200
+    assert client.post("/api/auth/totp/confirm", json={"code": last_code(secret)}).status_code == 200
     client.post("/api/auth/logout")
     r = client.get("/api/auth/oidc/start", follow_redirects=False)
     state = r.headers["location"].split("state=")[1].split("&")[0]
@@ -297,7 +296,7 @@ def test_mfa_seed_sealed_and_forced_password_change(client, settings):
 
     # MFA seed: stored sealed when a key is set; older plain seeds are sealed at start.
     secret = client.post("/api/auth/totp/begin", json={"password": "a fresh password"}).json()["secret"]
-    assert client.post("/api/auth/totp/confirm", json={"code": totp_now(secret, time.time() - 30)}).status_code == 200
+    assert client.post("/api/auth/totp/confirm", json={"code": last_code(secret)}).status_code == 200
     # Without LAI_SECRET_KEY a key file in the data dir is used.
     stored = c.db.one("SELECT totp_secret FROM users WHERE username='boot'")["totp_secret"]
     keyfile = c.settings.data_dir / "secret.key"
