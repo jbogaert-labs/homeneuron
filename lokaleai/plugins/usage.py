@@ -500,7 +500,8 @@ class UsagePlugin(Plugin):
                 "WHERE source='proxy' AND ts>? AND ts<?",
                 (since - 86400, known_from),
             ):
-                if since <= r["ended"] < known_from:
+                # The stored duration is rounded: the oldest one in memory may seem to have ended just before itself.
+                if since <= r["ended"] < known_from - 0.001:
                     out.setdefault(r["endpoint"], []).append(r["ended"])
         return out
 
