@@ -3,6 +3,8 @@
 import copy
 import os
 import sqlite3
+import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -122,6 +124,33 @@ def test_health_sees_a_missing_replaced_or_broken_database(admin):
     with path.open("r+b") as f:
         f.write(b"\0" * 4096)
     assert admin.get("/healthz").status_code == 503
+
+
+def test_health_check_keeps_the_locks_on_the_database(tmp_path):
+    """Without them another program that closes the database removes the journal that the app still writes to.
+    Checked from another process: locks do not count within one."""
+    db = DB(tmp_path / "a.db")
+    assert db.healthy()
+    db.one("SELECT 1 FROM users")
+    code = (
+        "import fcntl, sys\n"
+        "f = open(sys.argv[1], 'r+b')\n"
+        "try: fcntl.lockf(f, fcntl.LOCK_EX | fcntl.LOCK_NB, 510, 0x40000002)\n"  # the bytes of SQLite's shared lock
+        "except OSError: print('locked')\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "a.db")], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "locked"
+    # The same with a real command next to the app: what is written after it is still there.
+    code = (
+        "import sqlite3, sys\n"
+        "c = sqlite3.connect(sys.argv[1])\n"
+        "print(c.execute('SELECT COUNT(*) FROM settings').fetchone()[0])\n"
+        "c.close()\n"
+    )
+    for n in range(2):
+        out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "a.db")], capture_output=True, text=True, check=True)
+        assert out.stdout.strip() == str(n)
+        db.set_setting(f"later{n}", 1)
 
 
 # --------------------------------------------------------------------------- clean-up --

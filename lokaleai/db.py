@@ -172,7 +172,7 @@ class DB:
         migrated = self._migrate(copy_first)
         self._unique_names()
         self._compact(migrated, owner)
-        self._file = self._file_id()
+        self._file = self.path.open("rb")  # for healthy(); stays open, see there
         # Charts and reports read through their own connection: with WAL they never hold up the rest of the app.
         self._report_lock = threading.Lock()
         self.reports = self._connect()
@@ -194,20 +194,20 @@ class DB:
         except OSError:
             return False
 
-    def _file_id(self) -> tuple[int, int] | None:
-        """Which file is at the path of the database now. None when it is not a database."""
-        try:
-            with self.path.open("rb") as f:
-                st = os.fstat(f.fileno())
-                return (st.st_dev, st.st_ino) if f.read(16) == b"SQLite format 3\0" else None
-        except OSError:
-            return None
-
     def healthy(self) -> bool:
         """Whether the database can be read and is still the file that was opened. SQLite itself keeps working on a
-        file that was deleted or replaced, and everything written there would be lost at the next restart."""
+        file that was deleted or replaced, and everything written there would be lost at the next restart.
+
+        The file is opened once and stays open: closing it would also drop the locks that SQLite has on it in this
+        process (POSIX locks work that way). Another program that opens the database would then remove the journal
+        that is in use here, with everything written after that."""
         self.one("SELECT 1 FROM users LIMIT 1")
-        return self._file is not None and self._file_id() == self._file
+        try:
+            ours, there = os.fstat(self._file.fileno()), self.path.stat()
+            header = os.pread(self._file.fileno(), 16, 0)
+        except (OSError, ValueError):
+            return False
+        return (ours.st_dev, ours.st_ino) == (there.st_dev, there.st_ino) and header == b"SQLite format 3\0"
 
     def _version(self) -> int:
         return self.conn.execute("PRAGMA user_version").fetchone()[0]
@@ -291,6 +291,7 @@ class DB:
             self.reports.close()
         with self._lock:
             self.conn.close()
+        self._file.close()  # last: see healthy()
 
     def _rollback(self) -> None:
         if self.conn.in_transaction:  # SQLite may have rolled back by itself (e.g. on a full disk)
