@@ -112,6 +112,13 @@ button is locked; update through ClusterForge (see [ClusterForge role](clusterfo
 `docker compose pull && docker compose up -d`. Started with `docker run`? Pull the new image, `docker rm -f
 lokale-ai` (the data stays in the volume) and run the same command with the new version.
 
+## Appearance
+
+Admin > Appearance sets the accent colour, a background picture and a logo for everyone. They also show on the login
+page. "Show the background" switches the picture off and keeps it; "Standard colour" and "Remove picture" go back to the
+standard look. Light, dark or automatic is chosen per browser, at the bottom of the menu. The pictures are stored in the
+database, so they are part of its backups.
+
 ## Crash log
 
 Admin > Crash log keeps errors from the server, background jobs and the browser for 90 days (on by

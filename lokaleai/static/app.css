@@ -2,14 +2,25 @@
   --bg: #f6f7f9; --panel: #fff; --text: #1b1f24; --muted: #5d6673; --line: #dde1e6;
   --accent: #1f6feb; --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e; --chip: #eef1f5;
   --radius: 10px; color-scheme: light;
+  /* Accent as text and text on the accent: worked out in look.js for a colour of your own. */
+  --link: var(--accent); --on-accent: #fff;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0f1216; --panel: #171b21; --text: #e6e9ed; --muted: #9aa4b1; --line: #2a3039;
+  :root:not([data-mode=light]) { --bg: #0f1216; --panel: #171b21; --text: #e6e9ed; --muted: #9aa4b1; --line: #2a3039;
     --accent: #4c8dff; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222831; color-scheme: dark; }
 }
+/* The same colours, chosen in the menu. */
+:root[data-mode=dark] { --bg: #0f1216; --panel: #171b21; --text: #e6e9ed; --muted: #9aa4b1; --line: #2a3039;
+    --accent: #4c8dff; --ok: #3fb950; --warn: #d29922; --bad: #f85149; --chip: #222831; color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
-a { color: var(--accent); text-decoration: none; }
+a { color: var(--link); text-decoration: none; }
+/* A background picture lies behind everything; text beside the cards gets a panel of its own. */
+.pictured body::before { content: ""; position: fixed; inset: 0; z-index: -1; background: var(--picture) center / cover no-repeat; opacity: var(--picture-strength); }
+.pictured .main :is(h1, h2, p, .tabs):not(.card, .card *, dialog *) { background: var(--panel); border-radius: var(--radius); padding: 6px 12px; width: fit-content; max-width: 100%; }
+.pictured .main .tabs:not(.card *) { padding-bottom: 0; }
+.logo { height: 28px; max-width: 120px; object-fit: contain; vertical-align: middle; margin-right: 8px; }
+.login .logo { height: 40px; max-width: 200px; }
 .app { display: flex; min-height: 100vh; }
 .nav { width: 220px; flex: none; background: var(--panel); border-right: 1px solid var(--line); padding: 16px 10px; display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .nav .top { display: flex; align-items: center; justify-content: space-between; }
@@ -43,7 +54,7 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
 .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); }
 .btn { display: inline-block; }
 button, .btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); padding: 6px 12px; border-radius: 7px; cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.danger { color: var(--bad); border-color: var(--bad); }
 button:disabled { opacity: .5; cursor: default; }
 input, select, textarea { font: inherit; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); color: var(--text); }
@@ -56,6 +67,12 @@ label.f > input, label.f > select { width: 100%; }
 .row.end { align-items: flex-end; }
 input[type=checkbox] { width: 17px; height: 17px; flex: none; margin: 0; }
 .narrow { max-width: 360px; }
+input[type=color] { width: 56px; height: 36px; padding: 3px; cursor: pointer; }
+label.f > input[type=range] { padding: 0; max-width: 360px; accent-color: var(--accent); }
+input[type=checkbox] { accent-color: var(--accent); }
+.swatch { width: 30px; height: 30px; min-height: 0; padding: 0; border-radius: 50%; }
+.swatch[aria-pressed=true] { outline: 2px solid var(--text); outline-offset: 2px; }
+.preview { display: block; max-width: 220px; max-height: 120px; border: 1px solid var(--line); border-radius: 7px; margin: 8px 0; }
 .offscreen { position: fixed; left: -9999px; }
 .qr { background: #fff; border-radius: 8px; width: 232px; max-width: 100%; }
 .qr svg { display: block; width: 100%; height: auto; }
@@ -118,9 +135,10 @@ details > summary { cursor: pointer; margin: 4px 0; }
   .main { padding: 14px; width: 100%; }
   .login { margin: 4vh auto; max-width: none; }
   .grid { grid-template-columns: minmax(0, 1fr); }
-  input, select, textarea { font-size: 16px; min-height: 40px; max-width: 100%; }
+  input, input.mono, select, textarea { font-size: 16px; min-height: 40px; max-width: 100%; }
   input[type=checkbox] { width: 22px; height: 22px; min-height: 0; }
   button, .btn { min-height: 40px; }
+  .swatch { width: 40px; height: 40px; }
   label.row { min-height: 40px; }
   .seg { flex-wrap: wrap; }
   .tabs a { padding: 10px 12px; }

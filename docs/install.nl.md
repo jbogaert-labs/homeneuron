@@ -116,6 +116,13 @@ vergrendeld; werk bij via ClusterForge (zie [ClusterForge-rol](clusterforge.nl.m
 `docker compose pull && docker compose up -d`. Gestart met `docker run`? Haal de nieuwe image op, `docker rm -f
 lokale-ai` (de gegevens blijven in het volume) en voer hetzelfde commando uit met de nieuwe versie.
 
+## Uiterlijk
+
+Onder Beheer > Uiterlijk stel je de accentkleur, een achtergrondafbeelding en een logo in voor iedereen. Ze staan ook op
+de aanmeldpagina. "Achtergrond tonen" zet de afbeelding uit en bewaart ze; met "Standaardkleur" en "Afbeelding
+verwijderen" ga je terug naar het standaarduiterlijk. Licht, donker of automatisch kies je per browser, onderaan het menu.
+De afbeeldingen zitten in de database en dus ook in de back-ups ervan.
+
 ## Crashlog
 
 Beheer > Crashlog bewaart fouten van de server, achtergrondtaken en de browser 90 dagen (standaard aan,

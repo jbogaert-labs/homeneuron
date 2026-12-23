@@ -3,6 +3,8 @@
 ## Unreleased
 
 ### Added
+- Your own look under Admin > Appearance: an accent colour from a palette or colour picker, a background picture with adjustable strength that can be switched off, and a logo. Without a choice everything stays as it is.
+- Light, dark or automatic, chosen per browser at the bottom of the menu.
 - The Services page only shows Start, Restart and Stop for units that the app may control, and explains how to add the others.
 - "Use another account" on the two-factor screen.
 - Unknown or unreadable states are named instead of guessed: a failed check for updates, a metering proxy that does not run, an authenticator secret that no longer matches `LAI_SECRET_KEY`, tokens that were not measured.

@@ -36,7 +36,7 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
     await post('/api/plugins/services/config', { services: [{ name: 'Ollama', url: ollama + '/api/version' }, { name: 'Upscaler', url: 'http://127.0.0.1:9/' }] });
     await post('/api/p/ollama/load', { model: 'qwen3:8b' });
   }, process.env.OLLAMA || 'http://127.0.0.1:11999');
-  const pages = [['overview', '#/'], ['ollama', '#/p/ollama'], ['models', '#/p/models'], ['gpu', '#/p/gpu'], ['usage', '#/p/usage'], ['services', '#/p/services'], ['catalog', '#/p/catalog'], ['admin', '#/admin'], ['updates', '#/admin/updates'], ['crash', '#/admin/crash'], ['account', '#/account'], ['about', '#/about']];
+  const pages = [['overview', '#/'], ['ollama', '#/p/ollama'], ['models', '#/p/models'], ['gpu', '#/p/gpu'], ['usage', '#/p/usage'], ['services', '#/p/services'], ['catalog', '#/p/catalog'], ['admin', '#/admin'], ['look', '#/admin/look'], ['updates', '#/admin/updates'], ['crash', '#/admin/crash'], ['account', '#/account'], ['about', '#/about']];
   for (const [name, hash] of pages) {
     await p.goto(BASE + '/' + hash);
     await p.waitForTimeout(1000);
@@ -78,6 +78,39 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   const left = await p.$$eval('[data-unload]', (bs) => bs.map((b) => b.dataset.unload));
   if (left.includes(target)) errs.push('model still listed after unload');
 
+  // Own look: a colour, a background and a logo, also in the dark; and back to the standard look.
+  const css = (k) => p.evaluate((x) => getComputedStyle(document.documentElement).getPropertyValue(x).trim(), k);
+  const picture = await p.screenshot({ type: 'png' });
+  await p.goto(BASE + '/#/admin/look');
+  await p.fill('[name=h]', '#ffd400');
+  if ((await css('--on-accent')) !== '#111111') errs.push('white text on a light accent colour');
+  await p.click('[data-save]');
+  await p.waitForSelector('#toast:not([hidden])');
+  for (const kind of ['background', 'logo']) {
+    await p.setInputFiles(`#${kind} input[type=file]`, { name: 'x.png', mimeType: 'image/png', buffer: picture });
+    await p.waitForSelector(`#${kind} .preview`);
+  }
+  await p.selectOption('#mode', 'dark');
+  await p.reload();
+  await p.waitForSelector('#background .preview');
+  if ((await css('--accent')) !== '#ffd400' || (await css('--bg')) !== '#0f1216') errs.push('look not kept after a reload');
+  if (!(await p.$('.brand .logo')) || !(await p.evaluate(() => document.documentElement.classList.contains('pictured')))) errs.push('no logo or background');
+  if (SHOTS) {
+    await p.screenshot({ path: `${SHOTS}/look-dark.png` });
+    await p.selectOption('#mode', 'light');
+    await p.goto(BASE + '/#/p/catalog'); await p.waitForTimeout(800);
+    await p.screenshot({ path: `${SHOTS}/look-light.png` });
+    await p.setViewportSize({ width: 390, height: 844 }); await p.goto(BASE + '/#/admin/look'); await p.waitForTimeout(500);
+    await p.screenshot({ path: `${SHOTS}/look-phone.png` });
+    await p.setViewportSize({ width: 1360, height: 900 });
+  }
+  await p.uncheck('[name=on]');
+  await p.click('#background [data-save]');
+  await p.waitForFunction(() => !document.documentElement.classList.contains('pictured'));
+  await p.selectOption('#mode', 'auto');
+  await p.click('#std'); await p.click('[data-save]');
+  await p.click('[data-rm=logo]');
+  await p.waitForFunction(() => !document.querySelector('.brand .logo') && !document.documentElement.style.getPropertyValue('--accent'));
   // Edit form of a service: Cancel closes it. The download button works again after a download was started.
   await p.goto(BASE + '/#/p/services');
   await p.click('button[data-e]');
