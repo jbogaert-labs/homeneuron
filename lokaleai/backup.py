@@ -54,7 +54,11 @@ def write_data(data: Path, out) -> None:
     """The data directory as a tar stream: the database (a consistent copy, also while the app runs), the key file and
     the external plugins."""
     with tarfile.open(fileobj=out, mode="w|") as tar:
-        # The same name as the copies of the installer, which cleans up what a killed run left behind.
+        # Left behind by a run that was killed. A copy that is still being made is newer.
+        for old in data.glob(".backup.*"):
+            with contextlib.suppress(OSError):
+                if time.time() - old.lstat().st_mtime > 3600:
+                    old.unlink()
         fd, tmp = tempfile.mkstemp(prefix=".backup.", dir=data)
         os.close(fd)
         try:

@@ -306,8 +306,12 @@ def test_backup_keeps_the_newest_and_can_be_off(admin, tmp_path, monkeypatch, ca
     for day in range(1, 5):
         (out / f"lokale-ai-2026010{day}-000000.tar.gz").touch()
     (out / "mine.tar.gz").touch()
+    for name, age in ((".backup.abcd1234", 7200), (".backup.busy5678", 0)):  # of a killed run, and of one that runs now
+        (tmp_path / name).touch()
+        os.utime(tmp_path / name, (time.time() - age,) * 2)
     assert backup.cli([str(out), "--keep", "2"]) == 0
     names = sorted(p.name for p in out.iterdir())
+    assert [p.name for p in tmp_path.glob(".backup.*")] == [".backup.busy5678"]
     assert len(names) == 3 and names[0] == "lokale-ai-20260104-000000.tar.gz" and "mine.tar.gz" in names
     monkeypatch.setenv("LAI_BACKUP_DIR", "off")
     assert backup.cli(["--scheduled"]) == 0 and "off" in capsys.readouterr().out
