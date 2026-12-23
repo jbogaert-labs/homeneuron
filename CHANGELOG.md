@@ -32,6 +32,11 @@
 - Ollama: embedding models can be loaded, the Load list also works without the Model library plugin, and a connection error gives a clear message.
 - Models: finished downloads leave the list, "Download anyway" is available after a size check, and free space is not shown when it cannot be measured.
 - Plugin settings with a wrong structure are refused instead of breaking a page, also when they were stored by an older version.
+- A slow answer no longer replaces the page or the period you chose after it, a double click sends one request, and requests no longer pile up when the server is slow.
+- Without a connection the app says so and tries again by itself. Logging out is only shown when it worked.
+- Dialogs close when you leave the page, Enter confirms, and Escape puts the keyboard back where it was.
+- Accessibility: better contrast, words for status dots, spoken messages, and a title per page.
+- Numbers follow the language of the interface (4,9 GB in Dutch). The Overview loads faster on a slow connection.
 - The command line tool names a missing database or unreadable settings file instead of creating an empty database.
 - A stylesheet that a reverse proxy adds to the page (nginx `sub_filter`) works again. Since 0.6.0 the page was compressed, which kept the proxy from changing it.
 

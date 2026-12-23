@@ -117,5 +117,10 @@
   "err.disk_full": "De schijf is vol: dit kon niet worden bewaard. Maak wat plaats vrij en probeer opnieuw.",
   "err.request_too_large": "Dit is te groot om te versturen",
   "err.request_timeout": "Versturen duurde te lang. Kijk de verbinding na en probeer opnieuw",
-  "err.timeout": "De server antwoordt niet. Probeer het zo meteen opnieuw"
+  "err.timeout": "De server antwoordt niet. Probeer het zo meteen opnieuw",
+  "try_again": "Opnieuw proberen",
+  "type_here": "Typ {name} om te bevestigen",
+  "state": "Toestand",
+  "state_ok": "Werkt",
+  "state_bad": "Antwoordt niet"
 }

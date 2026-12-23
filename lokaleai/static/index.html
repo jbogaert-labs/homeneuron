@@ -6,13 +6,15 @@
   <title>HomeNeuron</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/app.css">
+  <link rel="modulepreload" href="/look.js">
 </head>
 <body>
   <div id="app" class="app">
-    <aside id="nav" class="nav" hidden></aside>
-    <main id="main" class="main"><p class="muted">…</p></main>
+    <nav id="nav" class="nav" hidden></nav>
+    <main id="main" class="main" tabindex="-1"><p class="muted">…</p></main>
   </div>
-  <div id="toast" class="toast" hidden></div>
+  <noscript>HomeNeuron needs JavaScript. <span lang="nl">HomeNeuron heeft JavaScript nodig.</span></noscript>
+  <div role="status"><div id="toast" class="toast" hidden></div></div>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

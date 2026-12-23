@@ -117,5 +117,10 @@
   "err.disk_full": "The disk is full: this could not be saved. Free up some space and try again.",
   "err.request_too_large": "This is too large to send",
   "err.request_timeout": "Sending took too long. Check the connection and try again",
-  "err.timeout": "The server does not answer. Try again in a moment"
+  "err.timeout": "The server does not answer. Try again in a moment",
+  "try_again": "Try again",
+  "type_here": "Type {name} to confirm",
+  "state": "State",
+  "state_ok": "Works",
+  "state_bad": "Does not answer"
 }
