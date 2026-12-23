@@ -255,6 +255,25 @@ def _new_session(
     )
     if made.rowcount != 1:
         return False
+    _set_session_cookie(c, response, token)
+    return True
+
+
+def _renew_session(c: Context, request: Request, response: Response, mfa_done: bool = False) -> bool:
+    """Give this browser's session a new token: whoever has the old one can no longer use it. The session does not last
+    longer than before, and one that has ended in the meantime stays ended (False)."""
+    token = secrets.token_urlsafe(32)
+    renewed = c.db.execute(
+        "UPDATE sessions SET token=?, mfa_ok=(mfa_ok OR ?) WHERE token=?",
+        (token_hash(token), int(mfa_done), _session_hash(request)),
+    )
+    if renewed.rowcount != 1:
+        return False
+    _set_session_cookie(c, response, token)
+    return True
+
+
+def _set_session_cookie(c: Context, response: Response, token: str) -> None:
     response.set_cookie(
         session_cookie_name(c.settings),
         token,
@@ -264,7 +283,6 @@ def _new_session(
         secure=c.settings.secure_cookies,
         path="/",
     )
-    return True
 
 
 def _session_hash(request: Request) -> str:
@@ -396,7 +414,8 @@ def mfa(body: CodeIn, request: Request, response: Response, c: Context = Depends
         c.db.audit(user.username, "mfa_failed", {"ip": client_ip(request)})
         raise HTTPException(401, "invalid_code")
     attempt.undo()
-    c.db.execute("UPDATE sessions SET mfa_ok=1 WHERE token=?", (_session_hash(request),))
+    if not _renew_session(c, request, response, mfa_done=True):
+        raise HTTPException(401, "login_required")
     _remember_device(c, request, response, user.id)
     return {"ok": True}
 
@@ -444,7 +463,9 @@ def totp_begin(body: ReauthIn | None = None, user: User = Depends(current_user),
 
 
 @router.post("/totp/confirm")
-def totp_confirm(body: CodeIn, request: Request, user: User = Depends(current_user), c: Context = Depends(ctx)):
+def totp_confirm(
+    body: CodeIn, request: Request, response: Response, user: User = Depends(current_user), c: Context = Depends(ctx)
+):
     # A typo does not throw the new secret away: it stays for 10 minutes or 5 attempts, whichever comes first.
     waiting = c.state.setdefault("totp_pending", {})
     with _TOTP_LOCK:
@@ -457,12 +478,12 @@ def totp_confirm(body: CodeIn, request: Request, user: User = Depends(current_us
         if step is None:
             raise HTTPException(400, "invalid_code" if pending["tries"] < TOTP_SETUP_TRIES else "totp_setup_expired")
         waiting.pop(user.id, None)
-    sealed, this = seal(pending["secret"], (c.settings.seal_keys() or [""])[0]), _session_hash(request)
+    sealed = seal(pending["secret"], (c.settings.seal_keys() or [""])[0])
     with c.db.transaction() as tx:
         tx.execute("UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?", (sealed, step, user.id))
         # Only this browser gave a code from the new authenticator. The others log in again, like after a new password.
-        tx.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, this))
-        tx.execute("UPDATE sessions SET mfa_ok=1 WHERE token=?", (this,))
+        tx.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, _session_hash(request)))
+    _renew_session(c, request, response, mfa_done=True)
     c.db.audit(user.username, "totp_enabled")
     return {"ok": True}
 
@@ -473,7 +494,9 @@ class PasswordIn(BaseModel):
 
 
 @router.post("/password")
-def change_password(body: PasswordIn, request: Request, user: User = Depends(current_user), c: Context = Depends(ctx)):
+def change_password(
+    body: PasswordIn, request: Request, response: Response, user: User = Depends(current_user), c: Context = Depends(ctx)
+):
     checked = _check_password(c, user, body.current)
     if body.new == body.current:  # both from the same request: no timing to hide
         raise HTTPException(400, "password_unchanged")
@@ -482,8 +505,9 @@ def change_password(body: PasswordIn, request: Request, user: User = Depends(cur
     )
     if not changed.rowcount:  # changed in the meantime
         raise HTTPException(400, "invalid_credentials")
-    # Other sessions (another browser, a stolen cookie) end with the old password.
+    # Other sessions (another browser) end with the old password, and so does a copy of this browser's cookie.
     c.db.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, _session_hash(request)))
+    _renew_session(c, request, response)
     unlinked = _drop_oidc_link(c, user, "password_changed")
     c.db.audit(user.username, "password_changed")
     return {"ok": True, "oidc_unlinked": unlinked}

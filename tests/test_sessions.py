@@ -57,3 +57,53 @@ def test_login_while_mfa_is_being_set_up(client, monkeypatch):
     monkeypatch.setattr(auth, "verify_password", check)
     assert login(other).status_code == 200
     assert other.get("/api/plugins").json()["detail"] == "mfa_required"
+
+
+def copy_of(c):
+    """A browser that holds a copy of this browser's session cookie."""
+    other = browser(c)
+    other.cookies.set("lai_session", c.cookies.get("lai_session"))
+    return other
+
+
+def test_the_session_gets_a_new_token(admin):
+    """After the code, a new password and a new authenticator, the cookie from before is worth nothing."""
+    c = browser(admin)
+    assert login(c).json() == {"mfa_required": True}
+    before = copy_of(c)
+    assert c.post("/api/auth/mfa", json={"code": totp_now(admin.totp_secret)}).status_code == 200
+    assert c.get("/api/users").status_code == 200
+    assert before.get("/api/users").status_code == 401
+
+    before = copy_of(c)
+    assert before.get("/api/users").status_code == 200
+    assert c.post("/api/auth/password", json={"current": PW, "new": "another long password"}).status_code == 200
+    assert c.get("/api/users").status_code == 200
+    assert before.get("/api/users").status_code == 401
+
+    before = copy_of(c)
+    set_up_mfa(c, "another long password")
+    assert c.get("/api/users").status_code == 200
+    assert before.get("/api/users").status_code == 401
+
+
+def test_a_new_token_does_not_extend_the_session(admin):
+    db, end = admin.ctx.db, "SELECT expires FROM sessions WHERE user_id=1"
+    db.execute("UPDATE sessions SET expires=expires-3600")
+    before = db.one(end)[0]
+    assert admin.post("/api/auth/password", json={"current": PW, "new": "another long password"}).status_code == 200
+    assert db.one(end)[0] == before
+
+
+def test_a_code_for_a_session_that_has_ended(admin, monkeypatch):
+    """Logged out everywhere while the code was checked: it does not come back."""
+    c, real = browser(admin), auth._use_code
+    login(c)
+
+    def use(*args):
+        admin.ctx.db.execute("DELETE FROM sessions")
+        return real(*args)
+
+    monkeypatch.setattr(auth, "_use_code", use)
+    assert c.post("/api/auth/mfa", json={"code": totp_now(admin.totp_secret)}).status_code == 401
+    assert admin.ctx.db.one("SELECT COUNT(*) FROM sessions")[0] == 0
