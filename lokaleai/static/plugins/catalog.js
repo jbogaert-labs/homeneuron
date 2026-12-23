@@ -62,7 +62,7 @@ async function draw(root, c) {
       if (c.isAdmin) {
         const cur = m.installed.env || {};
         h += updateForm(m, i);
-        if (m.kind === 'compose') h += `<details><summary>${c.esc(c.t('settings'))}</summary><form data-cfg="${i}" data-key="cfg-${c.esc(m.id)}">${(m.env || []).map((v) => field(v, cur[v.key], true)).join('')}<p><button class="primary">${c.esc(c.t('save_restart'))}</button></p></form></details>`;
+        if (m.kind === 'compose') h += `<details><summary>${c.esc(c.t('settings'))}</summary><form data-cfg="${i}" data-key="cfg-${c.esc(m.id)}">${(m.env || []).map((v) => field(v, cur[v.key] ?? v.unset, true)).join('')}<p><button class="primary">${c.esc(c.t('save_restart'))}</button></p></form></details>`;
         if (m.kind === 'compose') h += `<label class="row"><input type="checkbox" data-purge="${i}" data-key="${c.esc(m.id)}"> ${c.esc(c.t('purge'))}</label>`;
         h += `<button class="danger" data-rm="${i}">${c.esc(c.t('remove'))}</button>`;
       }

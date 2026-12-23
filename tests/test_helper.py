@@ -313,3 +313,22 @@ def test_install_without_docker_says_what_is_missing(helper_env, tmp_path):
     for lang in ("en", "nl"):
         texts = json.loads((core / f"{lang}.json").read_text())
         assert {"err.docker_missing", "err.compose_missing"} <= set(texts)
+
+
+def test_open_webui_new_is_local_and_existing_keeps_its_address(helper_env):
+    cfg, _ = helper_env
+    d = cfg.services / "open-webui"
+    bind = lambda: helper._read_env(d / ".env").get("BIND")  # noqa: E731
+    assert helper.handle(cfg, {"op": "install", "id": "open-webui"})["ok"]
+    assert bind() == "127.0.0.1" and "${BIND:-127.0.0.1}" in (d / "compose.yml").read_text()
+
+    # An installation that listens on the network, with and without the setting in its file.
+    for stored in ("PORT=3080\nBIND=0.0.0.0\n", "PORT=3080\n"):
+        (d / ".env").write_text(stored)
+        (d / "compose.yml").write_text("services: {} # as installed\n")
+        assert helper.handle(cfg, {"op": "update", "id": "open-webui"})["ok"]
+        assert (d / ".env").read_text() == stored and "as installed" in (d / "compose.yml").read_text()
+        assert helper.handle(cfg, {"op": "configure", "id": "open-webui", "env": {"PORT": "3090"}})["ok"]
+        assert bind() == "0.0.0.0"
+    assert helper.handle(cfg, {"op": "configure", "id": "open-webui", "env": {"BIND": "127.0.0.1"}})["ok"]
+    assert bind() == "127.0.0.1"

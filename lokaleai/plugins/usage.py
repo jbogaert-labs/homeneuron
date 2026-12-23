@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from ..context import Context, Hours, User, ctx, current_user
+from ..db import SET_SETTING
 from . import Plugin
 
 GIN_RE = re.compile(
@@ -42,12 +43,23 @@ def parse_duration_ms(text: str) -> float:
     return round(sum(float(v) * _UNIT_MS[u] for v, u in DUR_RE.findall(text)), 3)
 
 
-def parse_gin(line: str) -> dict | None:
+def _local_time(text: str, after: float) -> float:
+    """A local time from the log, which has no time zone. When the clock goes back, one hour comes twice: the log is
+    in order, so it is the first one that is not before `after` (the line before it)."""
+    wall = time.strptime(text, "%Y/%m/%d %H:%M:%S")
+    both = {time.mktime((*wall[:8], dst)) for dst in (0, 1)}
+    fits = sorted(t for t in both if time.localtime(t)[:6] == wall[:6])
+    if not fits:  # an hour that does not exist (the clock went forward)
+        return time.mktime((*wall[:8], -1))
+    return next((t for t in fits if t >= after - 5), fits[-1])
+
+
+def parse_gin(line: str, after: float = 0) -> dict | None:
     m = GIN_RE.search(line)
     if not m:
         return None
     date, clock, status, dur, ip, method, path = m.groups()
-    ts = time.mktime(time.strptime(f"{date} {clock}", "%Y/%m/%d %H:%M:%S"))
+    ts = _local_time(f"{date} {clock}", after)
     return {"ts": ts, "status": int(status), "duration_ms": parse_duration_ms(dur), "ip": ip, "method": method, "path": path}
 
 
@@ -110,6 +122,12 @@ FIELDS = ("ts", "client", "source", "model", "endpoint", "status", "duration_ms"
 LOG_TIMEOUT_S = 20
 LOG_ROWS = 20000  # per round
 LOG_WINDOW_S = 7 * 86400  # after a longer stop, older lines are left alone
+PROXY_ENDED = 20000  # requests of the proxy that are remembered; older ones are looked up in the database
+
+
+def remember_proxied(c: Context, endpoint: str, ended: float) -> None:
+    """Remember a request of the proxy, so the log reader does not take its line for an app on this machine."""
+    c.state.setdefault("proxy_ended", deque(maxlen=PROXY_ENDED)).append((endpoint, ended))
 
 
 def _was_proxied(proxied: dict[str, list[float]], ev: dict) -> bool:
@@ -123,13 +141,19 @@ def _was_proxied(proxied: dict[str, list[float]], ev: dict) -> bool:
     return True
 
 
-def record_many(c: Context, rows: list[dict]) -> None:
-    """Store requests in one transaction (one disk write for a whole round of log lines)."""
-    if rows:
-        c.db.executemany(
+def record_many(c: Context, rows: list[dict], log_read_to: tuple[float, list[str]] | None = None) -> None:
+    """Store requests in one transaction (one disk write for a whole round of log lines), together with how far the
+    log was read (the moment, and the lines of that second): when the app stops in between, no line is counted twice."""
+    if not rows and log_read_to is None:
+        return
+    with c.db.transaction() as tx:
+        tx.executemany(
             f"INSERT INTO requests({','.join(FIELDS)}) VALUES({','.join('?' * len(FIELDS))})",
             [tuple(row.get(f) for f in FIELDS) for row in rows],
         )
+        if log_read_to is not None:
+            for key, value in zip(("usage.log_since", "usage.log_last"), log_read_to, strict=True):
+                tx.execute(SET_SETTING, (key, json.dumps(value)))
 
 
 def record(c: Context, **row) -> None:
@@ -245,9 +269,9 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
         track = request.method == "POST" and not _is(path, NO_TRACK)
 
         async def count(status: int, tokens: tuple[int | None, int | None] = (None, None)) -> None:
+            ended = time.time()
             if not track:
-                # Not counted, but Ollama logs it: remembered, so the log reader does not take it for a local app.
-                c.state.setdefault("proxy_uncounted", deque(maxlen=5000)).append(("/" + path, time.time()))
+                remember_proxied(c, "/" + path, ended)  # not counted, but Ollama logs it
                 return
             row = {
                 "ts": start,
@@ -256,7 +280,7 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
                 "model": full_name(sniff.model() if sniff else model),
                 "endpoint": "/" + path,
                 "status": status,
-                "duration_ms": round((time.time() - start) * 1000, 1),
+                "duration_ms": round((ended - start) * 1000, 1),
                 "prompt_tokens": tokens[0],
                 "completion_tokens": tokens[1],
             }
@@ -264,6 +288,8 @@ def build_proxy(c: Context, plugin: UsagePlugin) -> FastAPI:
                 await asyncio.to_thread(record_many, c, [row])
             except sqlite3.Error as exc:
                 log.warning("request not counted: %s", exc)
+            else:
+                remember_proxied(c, "/" + path, ended)
 
         send = asyncio.create_task(upstream.send(req, stream=True))
         try:
@@ -432,7 +458,7 @@ class UsagePlugin(Plugin):
                     return
                 answered = True
                 line = raw.decode(errors="replace")
-                ev = parse_gin(line)
+                ev = parse_gin(line, newest)
                 if not ev or ev["ts"] < int(since):
                     continue
                 if proxied is not None and ev["ts"] > now - 3:
@@ -467,27 +493,31 @@ class UsagePlugin(Plugin):
                 with contextlib.suppress(ProcessLookupError):
                     proc.kill()
             await proc.wait()
-        await asyncio.to_thread(record_many, c, rows)
-        c.state["usage_seen"] = [key for _, key in new_seen]
         last = [key for ts, key in new_seen if ts == newest]
-        if newest != stored:
-            await asyncio.to_thread(c.db.set_setting, "usage.log_since", newest)
-        if last != last_lines:
-            await asyncio.to_thread(c.db.set_setting, "usage.log_last", last)
+        read_to = (newest, last) if (newest, last) != (stored, last_lines) else None
+        await asyncio.to_thread(record_many, c, rows, read_to)
+        c.state["usage_seen"] = [key for _, key in new_seen]
 
     @staticmethod
     def _proxied(c: Context, since: float) -> dict[str, list[float]]:
-        """{endpoint: [moment it ended]} of the requests that came through the proxy since then."""
+        """{endpoint: [moment it ended]} of the requests that came through the proxy since then. They are in memory;
+        the database has those from before the app started, or from before the oldest one when memory is full."""
+        since -= 3
+        recent = list(c.state.get("proxy_ended") or [])
+        known_from = recent[0][1] if len(recent) >= PROXY_ENDED else c.started
         out: dict[str, list[float]] = {}
-        for r in c.db.report(
-            "SELECT endpoint, ts + COALESCE(duration_ms,0)/1000 AS ended FROM requests WHERE source='proxy' AND ts>?",
-            (since - 86400,),
-        ):
-            if r["ended"] >= since - 3:
-                out.setdefault(r["endpoint"], []).append(r["ended"])
-        for endpoint, ended in list(c.state.get("proxy_uncounted") or []):
-            if ended >= since - 3:
+        for endpoint, ended in recent:
+            if ended >= since:
                 out.setdefault(endpoint, []).append(ended)
+        if since < known_from:
+            for r in c.db.report(
+                "SELECT endpoint, ts + COALESCE(duration_ms,0)/1000 AS ended FROM requests "
+                "WHERE source='proxy' AND ts>? AND ts<?",
+                (since - 86400, known_from),
+            ):
+                # The stored duration is rounded: the oldest one in memory may seem to have ended just before itself.
+                if since <= r["ended"] < known_from - 0.001:
+                    out.setdefault(r["endpoint"], []).append(r["ended"])
         return out
 
     def router(self) -> APIRouter:
@@ -496,10 +526,12 @@ class UsagePlugin(Plugin):
         @r.get("/summary")
         def summary(hours: Hours = 24, _: User = Depends(current_user), c: Context = Depends(ctx)):
             since = time.time() - hours * 3600
+            # "+" keeps SQLite from walking over every stored request in client order: a short period goes by time.
+            by = "+client" if hours <= 48 else "client"
             rows = c.db.report(
                 "SELECT client, COUNT(*) AS requests, SUM(prompt_tokens) AS tin, SUM(completion_tokens) AS tout, "
                 "AVG(duration_ms) AS avg_ms, SUM(duration_ms) AS total_ms, GROUP_CONCAT(DISTINCT model) AS models, "
-                "GROUP_CONCAT(DISTINCT source) AS sources FROM requests WHERE ts>? GROUP BY client ORDER BY requests DESC",
+                f"GROUP_CONCAT(DISTINCT source) AS sources FROM requests WHERE ts>? GROUP BY {by} ORDER BY requests DESC",
                 (since,),
             )
             return {
@@ -528,10 +560,11 @@ class UsagePlugin(Plugin):
             now = time.time()
             since = now - hours * 3600
             step = max(hours * 3600 / max(min(buckets, 500), 1), 60)
+            by = "+client" if hours <= 48 else "client"
             rows = c.db.report(
                 "SELECT client, CAST((ts-?)/? AS INTEGER) AS b, COUNT(*) AS n, "
                 "SUM(COALESCE(prompt_tokens,0)+COALESCE(completion_tokens,0)) AS tok "
-                "FROM requests WHERE ts>? GROUP BY client,b ORDER BY b",
+                f"FROM requests WHERE ts>? GROUP BY {by},b ORDER BY b",
                 (since, step, since),
             )
             req: dict[str, list] = {}

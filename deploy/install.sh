@@ -114,7 +114,15 @@ health() {
   # 0.0.0.0 / :: listen everywhere: test on this machine; a specific address is tested on that address.
   case "$host" in ""|0.0.0.0|::|"[::]") host=127.0.0.1 ;; *:*) host="[$host]" ;; esac
   # A time limit on every attempt: an address that nothing answers on would otherwise hold it up for minutes.
+  # A new version that is still changing the database gets more time: it answers after that. Only for the first file
+  # that says so: a new one means that the service stopped halfway and was started again.
+  local limit=$((SECONDS + 1800)) busy first=""
   while ((SECONDS < end)); do
+    busy="$(as_svc stat -c '%i %Z' "$DATA/lokaleai.db.migrating" 2>/dev/null || true)"
+    first="${first:-$busy}"
+    if [[ -n $busy && $busy == "$first" ]] && ((SECONDS < limit)) && systemctl is-active --quiet lokale-ai.service; then
+      end=$((SECONDS + 30))
+    fi
     if curl -fsS --max-time 5 "http://${host}:${port:-8095}/healthz" >/dev/null 2>&1; then return 0; fi
     sleep 1
   done
@@ -204,6 +212,13 @@ install_units() {
   [[ -f $src/lokale-ai.service ]] || return 0
   install -m 0644 "$src/"lokale-ai.service "$src/"lokale-ai-update.{path,service} "$src/"lokale-ai-helper.service \
     /etc/systemd/system/
+  # The daily backup came later: a version without it must not leave a timer that can only fail.
+  if [[ -f $src/lokale-ai-backup.timer ]]; then
+    install -m 0644 "$src/"lokale-ai-backup.{service,timer} /etc/systemd/system/
+  elif [[ -f /etc/systemd/system/lokale-ai-backup.timer ]]; then
+    systemctl disable --now lokale-ai-backup.timer >/dev/null 2>&1 || true
+    rm -f /etc/systemd/system/lokale-ai-backup.{service,timer}
+  fi
 }
 
 start_service() {
@@ -212,14 +227,22 @@ start_service() {
   systemctl enable lokale-ai.service lokale-ai-update.path lokale-ai-helper.service >/dev/null 2>&1 || true
   # The helper is optional for the web app: if it does not start, only service actions are unavailable.
   systemctl restart lokale-ai-helper.service || say "$(t "Warning: lokale-ai-helper did not start (service actions unavailable)." "Let op: lokale-ai-helper startte niet (acties op diensten niet beschikbaar).")"
+  # Left behind by a version that was stopped while it changed the database: not a sign that this one is busy.
+  systemctl stop lokale-ai.service || true
+  if id "$SVC_USER" >/dev/null 2>&1; then as_svc rm -f "$DATA/lokaleai.db.migrating" || true; fi
   systemctl restart lokale-ai.service
   systemctl restart lokale-ai-update.path || true
+  if [[ -f /etc/systemd/system/lokale-ai-backup.timer ]]; then
+    systemctl enable --now lokale-ai-backup.timer >/dev/null 2>&1 || true
+  fi
   health
 }
 
 if [[ $ACTION == uninstall ]]; then
   say "$(t "Removing HomeNeuron (services installed from the catalog keep running; remove them in the app first)." "HomeNeuron wordt verwijderd (diensten uit de catalogus blijven draaien; verwijder die eerst in de app).")"
   systemctl disable --now lokale-ai.service lokale-ai-helper.service lokale-ai-update.path 2>/dev/null || true
+  systemctl disable --now lokale-ai-backup.timer 2>/dev/null || true
+  rm -f /etc/systemd/system/lokale-ai-backup.{service,timer}
   rm -f /etc/systemd/system/lokale-ai.service /etc/systemd/system/lokale-ai-helper.service \
     /etc/systemd/system/lokale-ai-update.{path,service}
   rm -rf /etc/systemd/system/lokale-ai.service.d
@@ -710,6 +733,7 @@ if ! start_service; then
   fi
   # A new install: undo it, so running the installer again starts from scratch and shows a password that works.
   systemctl disable --now lokale-ai.service lokale-ai-helper.service lokale-ai-update.path >/dev/null 2>&1 || true
+  systemctl disable --now lokale-ai-backup.timer >/dev/null 2>&1 || true
   rm -f "$PREFIX/current"
   if [[ $FIRST == 1 ]]; then
     rm -f "$ENVF"

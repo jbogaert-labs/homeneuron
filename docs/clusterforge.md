@@ -93,15 +93,21 @@ health gate after install/update and for monitoring. `systemctl is-active lokale
 
 ## Backup (CF backup integration)
 
+Simplest: `/opt/lokale-ai/current/venv/bin/lokale-ai backup <directory>` makes one file with every path below, and
+`tar -xzpf <file> -C /` puts it back (see [Backup and restore](install.md#backup-and-restore)). Path by path:
+
 | Path | What | How |
 |---|---|---|
-| `/var/lib/lokale-ai/lokaleai.db` | users, settings, history | `sqlite3 lokaleai.db ".backup /dest/lokaleai.db"` (online, safe while running) |
+| `/var/lib/lokale-ai/lokaleai.db` | users, settings, history | `sqlite3 lokaleai.db ".backup /dest/lokaleai.db"` (online, safe while running; needs the `sqlite3` package) |
+| `/var/lib/lokale-ai/plugins/` | external plugins, when used | copy the directory |
+| `/var/lib/lokale-ai/secret.key` | key for the MFA secrets, only without `LAI_SECRET_KEY` | file copy (0600) |
 | `/etc/lokale-ai.env` | settings + secrets | file copy (keep 0640) |
 | `/etc/lokale-ai/` | `units.allow` and `protected` (what the app may control), `tls/` (certificate) | copy the directory with its permissions |
 | `/var/lib/lokale-ai-services/` | catalog services (compose + `.env` with keys, 0600) | file copy; Docker volumes `lai-<id>_*` hold their data |
 
 Restore: install the same version, stop `lokale-ai`, delete `lokaleai.db-wal` and `lokaleai.db-shm`, put back
-the four paths, start. Always restore the database and `/etc/lokale-ai.env` together: without the same `LAI_SECRET_KEY`
+the paths above, `chown lokaleai:` what goes in `/var/lib/lokale-ai`, start. Keep a standby host stopped until the first one is off,
+and do not put the database on a network share (NFS, SMB): SQLite cannot lock it safely there. Always restore the database and `/etc/lokale-ai.env` together: without the same `LAI_SECRET_KEY`
 the MFA secrets cannot be read and MFA has to be reset.
 
 ## Monitoring (Zabbix / ntfy)

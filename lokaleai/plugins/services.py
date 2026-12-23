@@ -572,8 +572,10 @@ class ServicesPlugin(Plugin):
 
     async def ollama_users(self, c: Context, services: list[dict]) -> list[str]:
         """Who used Ollama in the last 7 days, with readable names (service name, else reverse DNS)."""
-        rows = c.db.all(
-            "SELECT client, COUNT(*) AS n FROM requests WHERE ts>? GROUP BY client ORDER BY n DESC", (time.time() - 7 * 86400,)
+        rows = await asyncio.to_thread(
+            c.db.report,
+            "SELECT client, COUNT(*) AS n FROM requests WHERE ts>? GROUP BY client ORDER BY n DESC",
+            (time.time() - 7 * 86400,),
         )
         by_client = {(s.get("client") or s.get("name")): s.get("name") for s in services}
         by_client |= client_aliases(c)
@@ -661,8 +663,8 @@ class ServicesPlugin(Plugin):
                 owners = sorted({p["owner"] for p in snap.get("processes", []) if p.get("owner")})
             clients = [
                 row["client"]
-                for row in c.db.all(
-                    "SELECT DISTINCT client FROM requests WHERE ts>? ORDER BY client", (time.time() - 30 * 86400,)
+                for row in await asyncio.to_thread(
+                    c.db.report, "SELECT DISTINCT client FROM requests WHERE ts>? ORDER BY client", (time.time() - 30 * 86400,)
                 )
             ]
             ports = listening_ports()
@@ -719,17 +721,19 @@ class ServicesPlugin(Plugin):
         units: what the root helper may start and stop; None when the helper does not run. words: what it protects."""
         since = time.time() - 86400
         for svc, res in zip(services, results, strict=False):
-            row = c.db.one("SELECT AVG(value) AS a FROM samples WHERE series=? AND ts>?", (f"svc.{res['name']}", since))
+            row = c.db.report("SELECT AVG(value) AS a FROM samples WHERE series=? AND ts>?", (f"svc.{res['name']}", since))[0]
             res["uptime"] = None if row["a"] is None else round(row["a"] * 100, 1)
             client = svc.get("client") or svc.get("name")
             k0 = known_item(svc)
             if k0 and k0["key"] == "ollama":  # Ollama serves every client
-                cnt = c.db.one("SELECT COUNT(*) AS n, GROUP_CONCAT(DISTINCT model) AS models FROM requests WHERE ts>?", (since,))
+                cnt = c.db.report(
+                    "SELECT COUNT(*) AS n, GROUP_CONCAT(DISTINCT model) AS models FROM requests WHERE ts>?", (since,)
+                )[0]
             else:
-                cnt = c.db.one(
+                cnt = c.db.report(
                     "SELECT COUNT(*) AS n, GROUP_CONCAT(DISTINCT model) AS models FROM requests WHERE client=? AND ts>?",
                     (client, since),
-                )
+                )[0]
             res["requests_24h"] = cnt["n"]
             res["protected"] = is_protected(svc, self.config(c).get("protected") or [])
             if svc.get("unit") and (is_protected({"unit": svc["unit"]}, words) or DENY_RE.fullmatch(svc["unit"])):

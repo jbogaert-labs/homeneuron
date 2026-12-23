@@ -39,6 +39,7 @@ def test_capitals_in_the_user_name(admin):
 
 
 def test_two_names_that_differ_in_capitals(admin):
+    admin.ctx.db.execute("DROP INDEX users_name")  # a database from before names were unique without capitals
     db = admin.ctx.db
     db.execute(
         "INSERT INTO users(username,pw_hash,role,created) SELECT 'Admin',pw_hash,'viewer',0 FROM users WHERE username='admin'"
@@ -279,13 +280,34 @@ def test_uncounted_proxy_requests_are_not_a_local_app(admin, tmp_path):
     with proxy(admin) as pc:
         pc.get("/v1/models/a")
         assert pc.get("/v1/models").status_code < 500
-    uncounted = admin.ctx.state["proxy_uncounted"]
-    assert [path for path, _ in uncounted] == ["/v1/models/a", "/v1/models"]
-    admin.ctx.state["proxy_uncounted"] = [("/api/pull", time.time() - 30)]
+    ended = admin.ctx.state["proxy_ended"]
+    assert [path for path, _ in ended] == ["/v1/models/a", "/v1/models"]
+    admin.ctx.state["proxy_ended"] = [("/api/pull", time.time() - 30)]
     admin.ctx.settings.proxy_enabled = True
     read_log(admin, tmp_path, gin(30, "127.0.0.1", "POST", "/api/pull"), gin(20, "127.0.0.1", "GET", "/v1/models"),
              gin(10, "127.0.0.1", "POST", "/api/chat"))  # fmt: skip
     assert [r["endpoint"] for r in rows(admin)] == ["/api/chat"]
+
+
+def test_requests_of_the_proxy_come_from_memory(admin, monkeypatch):
+    c, now, asked = admin.ctx, time.time(), []
+    report = c.db.report
+    monkeypatch.setattr(c.db, "report", lambda *a: asked.append(a) or report(*a))
+    proxied = admin.ctx.plugins.plugins["usage"]._proxied
+    with proxy(admin) as pc:
+        assert pc.post("/api/chat", json={"model": "qwen3:8b", "messages": []}).status_code == 200
+    # One from before the app started, which only the database knows.
+    usage.record(c, ts=now - 100, client="x", source="proxy", endpoint="/api/embed", duration_ms=1000)
+    c.started = now - 50
+    assert list(proxied(c, now - 20)) == ["/api/chat"] and not asked
+    got = proxied(c, now - 200)
+    assert asked and got["/api/embed"] == [pytest.approx(now - 99)] and len(got["/api/chat"]) == 1
+    # Memory is full: what fell out comes from the database, and nothing comes twice.
+    asked.clear()
+    monkeypatch.setattr(usage, "PROXY_ENDED", 1)
+    usage.record(c, ts=now - 11, client="x", source="proxy", endpoint="/api/generate", duration_ms=1000)
+    got = proxied(c, now - 20)
+    assert asked and got["/api/generate"] == [pytest.approx(now - 10)] and len(got["/api/chat"]) == 1
 
 
 def test_restart_does_not_count_the_last_second_twice(admin, tmp_path):

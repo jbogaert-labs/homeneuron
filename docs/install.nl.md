@@ -70,6 +70,40 @@ Compose-bestand: haal het GPU-blok uit commentaar). Al de rest werkt zonder. De 
 installeren: draai Ollama op de host of in een eigen container, en stel `LAI_OLLAMA_URL` in als die niet op
 `http://127.0.0.1:11434` staat.
 
+## Back-up en terugzetten
+
+`lokale-ai backup` zet alles in één bestand: de database, de instellingen met hun sleutels, externe plugins, wat de app
+mag bedienen, het certificaat, en de instellingen van catalogusdiensten. Er staan sleutels in, dus houd het privé. De
+gegevens van catalogusdiensten zitten in Docker-volumes (`lai-<naam>_*`) en horen er niet bij, net als de modellen van Ollama.
+
+De installer zet een dagelijkse back-up klaar in `/var/lib/lokale-ai-backups/daily` en bewaart de laatste 7. Dat is
+dezelfde machine: zet `LAI_BACKUP_DIR` in `/etc/lokale-ai.env` op een andere schijf of een gekoppelde share, of op `off`. Met de
+hand: `sudo /opt/lokale-ai/current/venv/bin/lokale-ai backup /mnt/backup`.
+
+Terugzetten, ook op een nieuwe machine: installeer dezelfde versie (of een nieuwere), en dan
+
+```bash
+sudo systemctl stop lokale-ai
+sudo rm -f /var/lib/lokale-ai/lokaleai.db-wal /var/lib/lokale-ai/lokaleai.db-shm
+sudo tar -xzpf lokale-ai-<datum>.tar.gz -C /
+sudo systemctl start lokale-ai
+```
+
+Zette je alleen een kopie van de database terug? Maak ze dan leesbaar voor de app met
+`sudo chown lokaleai: /var/lib/lokale-ai/lokaleai.db`.
+
+In Docker schrijft `docker exec lokale-ai lokale-ai backup` naar `/data/backups`; kopieer het eruit met
+`docker cp lokale-ai:/data/backups ./`. Bewaar ook je Compose-bestand of `docker run`-commando: daar staan de instellingen in. Terugzetten:
+
+```bash
+docker stop lokale-ai
+docker run --rm -i -v lokale-ai:/data ghcr.io/jbogaert-labs/lokale-ai:v<versie> \
+  sh -c 'rm -f /data/lokaleai.db-wal /data/lokaleai.db-shm && tar -xzf - -C /' < lokale-ai-<datum>.tar.gz
+docker start lokale-ai
+```
+
+Met Compose staat de projectnaam voor de naam van het volume: `docker volume ls` toont hem.
+
 ## Verwijderen
 
 ```bash
@@ -117,7 +151,10 @@ de database wordt eerst geback-upt en de vorige versie komt automatisch terug al
 De updatelog loopt live mee. Beheerd door ClusterForge (`--managed-by clusterforge`): de knop is
 vergrendeld; werk bij via ClusterForge (zie [ClusterForge-rol](clusterforge.nl.md)). In Docker:
 `docker compose pull && docker compose up -d`. Gestart met `docker run`? Haal de nieuwe image op, `docker rm -f
-lokale-ai` (de gegevens blijven in het volume) en voer hetzelfde commando uit met de nieuwe versie.
+lokale-ai` (de gegevens blijven in het volume) en voer hetzelfde commando uit met de nieuwe versie. Past een nieuwe versie
+de database aan, dan bewaart ze eerst een kopie ernaast (`/data/lokaleai.db.v<nummer>.bak`). Een oudere versie weigert een
+database die een nieuwere heeft aangepast: om terug te gaan stop je de container, wis je `lokaleai.db-wal` en
+`lokaleai.db-shm`, en zet je die kopie op de plaats van `lokaleai.db`.
 
 ## Uiterlijk
 
@@ -128,7 +165,7 @@ De afbeeldingen zitten in de database en dus ook in de back-ups ervan.
 
 ## Crashlog
 
-Beheer > Crashlog bewaart fouten van de server, achtergrondtaken en de browser 90 dagen (standaard aan,
+Beheer > Crashlog bewaart fouten van de server, achtergrondtaken en de browser 90 dagen, hooguit 500 verschillende (standaard aan,
 uit te zetten). Exporteer als JSON of tekst, of open vanuit een fout een vooraf ingevulde GitHub-issue.
 Wachtwoorden, tokens en sleutels worden gemaskeerd; kijk de tekst na voor je hem plaatst. Er wordt niets
 vanzelf verstuurd.
@@ -169,6 +206,8 @@ netwerk eerst het beheerdersaccount kan claimen.
 | `LAI_PROXY_KEY` | leeg | Sleutel die de proxy vraagt (`Authorization: Bearer <sleutel>` of `X-LAI-Proxy-Key`) |
 | `LAI_PROXY_ALLOW_MANAGE` | `0` | Pull/delete/create via de proxy toelaten |
 | `LAI_RETENTION_DAYS` | `30` | Hoeveel dagen gebruik en grafieken bewaard blijven; `0` = voor altijd |
+| `LAI_AUDIT_DAYS` | `365` | Hoeveel dagen het auditlog bewaard blijft; `0` = voor altijd |
+| `LAI_BACKUP_DIR` | `/var/lib/lokale-ai-backups/daily` | Waar de dagelijkse back-up komt; `off` = geen dagelijkse back-up (zie [Back-up en terugzetten](#back-up-en-terugzetten)) |
 | `LAI_SESSION_HOURS` | `12` | Duur van een aanmelding |
 | `LAI_SECURE_COOKIES` | aan als `LAI_PUBLIC_URL` https is | Cookies alleen over HTTPS |
 | `LAI_HSTS` | `0` | HSTS-header van de app zelf |
@@ -227,6 +266,17 @@ toont geen knoppen voor een unit die niet op de lijst staat, en noemt hem onder 
 Ingebouwde plugins zet je aan en uit en stel je in onder Beheer > Plugins. Externe plugins (zip met
 `manifest.json`, `plugin.py`, `ui.js`) kan je vanuit het dashboard installeren als
 `LAI_ALLOW_EXTERNAL_PLUGINS=1`. Zie [docs/plugins.nl.md](plugins.nl.md).
+
+### Open WebUI vanaf een andere computer
+
+Een nieuwe Open WebUI luistert op `127.0.0.1`: alleen de machine zelf kan hem openen. Vanaf een andere computer kan het op twee manieren:
+
+- Een SSH-tunnel: `ssh -L 3080:127.0.0.1:3080 <host>`, en open daarna `http://localhost:3080`.
+- Openzetten voor het netwerk: maak eerst je account aan (bijvoorbeeld via de tunnel), zet daarna het luisteradres op
+  `0.0.0.0` onder Plugins > Open WebUI > Instellingen en kies "Opslaan en herstarten". Open hem op `http://<host>:3080`. Staat er
+  een firewall op de machine, laat de poort dan toe voor je netwerk: `sudo ufw allow proto tcp from 192.168.1.0/24 to any port 3080`.
+
+Installaties die er al waren, houden hun luisteradres, ook na een update.
 
 ## Ontwikkelen
 
