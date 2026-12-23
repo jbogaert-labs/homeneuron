@@ -10,6 +10,7 @@
 - Only one app can use a data directory at a time, and an older version refuses a database that a newer one has changed. In Docker a copy of the database is kept before a new version changes it.
 - `/healthz` notices a database that is gone, replaced or not readable.
 - Open WebUI, when newly installed from the Plugins page, listens on this machine only. The guide explains how to open it from another computer. Existing installations keep their setting.
+- Setting up two-factor authentication, or a new authenticator, logs out your other browsers, like a new password does.
 
 ### Fixed
 - Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.

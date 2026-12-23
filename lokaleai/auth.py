@@ -240,14 +240,18 @@ def ensure_setup_token(c: Context) -> str | None:
     return token
 
 
-def _new_session(c: Context, response: Response, user_id: int, mfa_ok: bool, still: tuple[str, str] | None = None) -> bool:
-    """Start a session. Only while the account exists and, with still=(column, value), has the value that was checked."""
+def _new_session(
+    c: Context, response: Response, user_id: int, still: tuple[str, str] | None = None, mfa_done: bool = False
+) -> bool:
+    """Start a session. Only while the account exists and, with still=(column, value), has the value that was checked.
+    Whether it needs a code follows from the account at this moment, unless the second factor is done already."""
     token = secrets.token_urlsafe(32)
     expires = time.time() + c.settings.session_hours * 3600
     column, value = still or ("id", user_id)
     made = c.db.execute(
-        f"INSERT INTO sessions(token,user_id,expires,mfa_ok) SELECT ?,id,?,? FROM users WHERE id=? AND {column}=?",
-        (token_hash(token), expires, int(mfa_ok), user_id, value),
+        "INSERT INTO sessions(token,user_id,expires,mfa_ok) "
+        f"SELECT ?,id,?,(? OR NOT totp_enabled) FROM users WHERE id=? AND {column}=?",
+        (token_hash(token), expires, int(mfa_done), user_id, value),
     )
     if made.rowcount != 1:
         return False
@@ -331,7 +335,7 @@ def setup(body: SetupIn, request: Request, response: Response, c: Context = Depe
         )
         c.db.audit(username, "setup_admin", {"ip": client_ip(request)})
         ensure_setup_token(c)  # removes the token
-    _new_session(c, response, cur.lastrowid, mfa_ok=True)
+    _new_session(c, response, cur.lastrowid)
     return {"ok": True}
 
 
@@ -361,7 +365,7 @@ def login(body: LoginIn, request: Request, response: Response, c: Context = Depe
             new = hash_password(body.password)
             if c.db.execute("UPDATE users SET pw_hash=? WHERE id=? AND pw_hash=?", (new, row["id"], pw_hash)).rowcount:
                 pw_hash = new
-    if not _new_session(c, response, row["id"], mfa_ok=not row["totp_enabled"], still=("pw_hash", pw_hash)):
+    if not _new_session(c, response, row["id"], still=("pw_hash", pw_hash)):
         c.db.audit(username[:64], "login_failed", {"ip": ip})  # the account changed in the meantime
         raise HTTPException(401, "invalid_credentials")
     attempt.undo()
@@ -453,11 +457,12 @@ def totp_confirm(body: CodeIn, request: Request, user: User = Depends(current_us
         if step is None:
             raise HTTPException(400, "invalid_code" if pending["tries"] < TOTP_SETUP_TRIES else "totp_setup_expired")
         waiting.pop(user.id, None)
-    c.db.execute(
-        "UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?",
-        (seal(pending["secret"], (c.settings.seal_keys() or [""])[0]), step, user.id),
-    )
-    c.db.execute("UPDATE sessions SET mfa_ok=1 WHERE token=?", (_session_hash(request),))
+    sealed, this = seal(pending["secret"], (c.settings.seal_keys() or [""])[0]), _session_hash(request)
+    with c.db.transaction() as tx:
+        tx.execute("UPDATE users SET totp_secret=?, totp_enabled=1, totp_last=? WHERE id=?", (sealed, step, user.id))
+        # Only this browser gave a code from the new authenticator. The others log in again, like after a new password.
+        tx.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, this))
+        tx.execute("UPDATE sessions SET mfa_ok=1 WHERE token=?", (this,))
     c.db.audit(user.username, "totp_enabled")
     return {"ok": True}
 
@@ -680,14 +685,13 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
         resp = RedirectResponse("/#/account?linked=1")
         resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
         return resp
-    row = c.db.one("SELECT id,username,totp_enabled FROM users WHERE oidc_sub=?", (str(sub),))
+    row = c.db.one("SELECT id,username FROM users WHERE oidc_sub=?", (str(sub),))
     if row is None:
         return _login_error("oidc_not_linked")
     resp = RedirectResponse("/#/")
     # SSO counts as one factor: an account with MFA still enters its code, unless the operator chose to trust
     # the identity provider's own MFA (LAI_OIDC_TRUST_MFA=1).
-    mfa_ok = not row["totp_enabled"] or c.settings.oidc_trust_mfa
-    if not _new_session(c, resp, row["id"], mfa_ok=mfa_ok, still=("oidc_sub", str(sub))):
+    if not _new_session(c, resp, row["id"], still=("oidc_sub", str(sub)), mfa_done=c.settings.oidc_trust_mfa):
         return _login_error("oidc_not_linked")
     resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
     c.db.audit(row["username"], "login_oidc", {"ip": client_ip(request)})
