@@ -114,5 +114,8 @@
   "no_ollama_docker": "Ollama is not reachable. This container looks for it at the address in LAI_OLLAMA_URL. Ollama itself must listen on more than 127.0.0.1: set OLLAMA_HOST=0.0.0.0 there.",
   "docker_run_hint": "Started with docker run? Pull the new image, remove the container (your data stays in the volume) and start it again with the same options.",
   "err.totp_setup_expired": "This setup has expired. Start again to get a new code.",
-  "err.disk_full": "The disk is full: this could not be saved. Free up some space and try again."
+  "err.disk_full": "The disk is full: this could not be saved. Free up some space and try again.",
+  "err.request_too_large": "This is too large to send",
+  "err.request_timeout": "Sending took too long. Check the connection and try again",
+  "err.timeout": "The server does not answer. Try again in a moment"
 }

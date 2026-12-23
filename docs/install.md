@@ -179,6 +179,24 @@ on the network can claim the admin account first.
 | `LAI_ADMIN_USER` / `LAI_ADMIN_PASSWORD` | empty | First admin when there are no users yet |
 | `LAI_HELPER_SOCKET` | `/run/lokale-ai-helper/helper.sock` | Root helper socket |
 
+### Behind a reverse proxy
+
+Set `LAI_PUBLIC_URL` to the address people open and `LAI_FORWARDED_ALLOW_IPS` to the address of the proxy. In Nginx
+Proxy Manager the standard settings are fine, except for the time limit below (add it under Advanced). For plain nginx:
+
+```nginx
+location / {
+    proxy_pass http://10.0.0.5:8095;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    client_max_body_size 30m;    # a background picture or a plugin; nginx allows 1 MB by itself
+    proxy_read_timeout 330s;     # loading a large model; nginx gives up after 60 seconds by itself
+}
+```
+
+The app sends the security headers itself, so the proxy does not have to add them. Only add HSTS in one of the two places.
+
 ### When the reverse proxy is down
 
 With an https `LAI_PUBLIC_URL` the session cookie needs HTTPS, so logging in at `http://<host>:8095` cannot

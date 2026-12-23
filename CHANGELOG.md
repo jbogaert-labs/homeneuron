@@ -17,6 +17,8 @@
 - An update checks the free disk space first, and only one install, update or rollback runs at a time.
 - `--uninstall --purge` also deletes the stored settings of catalog services that no longer have containers.
 - User names are no longer case-sensitive when you log in.
+- The app limits the size of a request and how long it may take to arrive. A restart no longer waits for requests that are still open: they get 10 seconds.
+- The metering proxy only answers to local host names while it listens on this machine alone without a key, as Ollama does. Set `LAI_PROXY_KEY` to use another name.
 
 ### Fixed
 - Installer: a full disk no longer leaves half a backup, a stopped app or a database without its latest changes. Damaged backups are never restored.
@@ -26,6 +28,7 @@
 - Catalog: a failed reinstall keeps existing data, a port that another program uses no longer counts as an installed service, and what you typed survives a refresh of the page.
 - Metering proxy: a port that is in use no longer stops the app. Failed, aborted and very large requests are counted, and so are apps that call Ollama directly next to the proxy.
 - Usage: a slow or very long Ollama log no longer loses requests.
+- An unknown address shows a page instead of JSON, and `/healthz` also answers `HEAD` requests of monitoring tools.
 - Ollama: embedding models can be loaded, the Load list also works without the Model library plugin, and a connection error gives a clear message.
 - Models: finished downloads leave the list, "Download anyway" is available after a size check, and free space is not shown when it cannot be measured.
 - Plugin settings with a wrong structure are refused instead of breaking a page, also when they were stored by an older version.

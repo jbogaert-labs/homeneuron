@@ -22,6 +22,7 @@ from pathlib import Path
 import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -36,6 +37,7 @@ from .db import DB, is_disk_full
 from .plugins import PLUGIN_ID, PluginRegistry, fits, install_zip
 from .plugins.usage import build_proxy
 from .security import Busy
+from .web import STOP_S, UPLOADS, LocalNames, Protocol, RequestLimits
 
 log = logging.getLogger("lokaleai")
 STATIC = Path(__file__).parent / "static"
@@ -79,7 +81,10 @@ def _proxy_server(c: Context) -> tuple[SideServer, socket.socket] | None:
         log.error("the metering proxy is off, port %s cannot be used: %s", s.proxy_port, exc)
         c.state["proxy_error"] = "port_in_use" if getattr(exc, "errno", None) == errno.EADDRINUSE else "cannot_listen"
         return None
-    return SideServer(uvicorn.Config(build_proxy(c, c.plugins.plugins["usage"]), log_level="warning")), sock
+    app = build_proxy(c, c.plugins.plugins["usage"])
+    if s.proxy_host in ("127.0.0.1", "::1", "localhost") and not s.proxy_key:
+        app = LocalNames(app, s.public_url)
+    return SideServer(uvicorn.Config(app, http=Protocol, server_header=False, log_level="warning")), sock
 
 
 def _tls_server(app: FastAPI, s: Settings) -> tuple[SideServer, socket.socket] | None:
@@ -87,7 +92,7 @@ def _tls_server(app: FastAPI, s: Settings) -> tuple[SideServer, socket.socket] |
     # The peer address is used as it is: this listener is for direct visits, not for a reverse proxy.
     cfg = uvicorn.Config(
         app, port=s.tls_port, ssl_certfile=s.tls_cert, ssl_keyfile=s.tls_key,
-        lifespan="off", proxy_headers=False, log_config=None,
+        lifespan="off", proxy_headers=False, log_config=None, http=Protocol, server_header=False,
     )  # fmt: skip
     try:
         cfg.load()
@@ -160,6 +165,19 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
             return JSONResponse({"detail": "invalid_input"}, status_code=422)
         raise exc
 
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request: Request, exc: RequestValidationError):
+        # What is wrong and where, without repeating what was sent.
+        errors = [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]
+        half = any(e["type"] == "string_unicode" for e in errors)  # half of a surrogate pair, see bad_text
+        return JSONResponse({"detail": "invalid_input" if half else errors}, status_code=422)
+
+    @app.exception_handler(OverflowError)
+    async def too_big(request: Request, exc: OverflowError):
+        if "SQLite" in str(exc):  # a number that no row can have
+            return JSONResponse({"detail": "invalid_input"}, status_code=422)
+        raise exc
+
     CSP = (
         "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; "
         "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -168,6 +186,25 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
         "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), "
         "payment=(), usb=(), interest-cohort=()"
     )
+
+    def headers(path: str) -> dict[str, str]:
+        out = {
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "same-origin",
+            "Permissions-Policy": PERMISSIONS_POLICY,
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Content-Security-Policy": CSP,
+            # Static files: always revalidate (cheap 304 via ETag), so a browser never keeps old JS after an update.
+            "Cache-Control": "no-store" if path.startswith("/api/") else "no-cache",
+        }
+        if c.settings.hsts:
+            # Off by default: a reverse proxy (NPM) usually sets HSTS, and a duplicate header fails scanners.
+            out["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        return out
+
+    c.state["headers"] = headers  # also for the answers that are made outside the middleware (crash.py)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -178,26 +215,19 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
             and request.headers.get("x-lai") != "1"
         ):
             return JSONResponse({"detail": "csrf"}, status_code=403)
+        if request.method == "POST" and request.url.path.startswith(tuple(p for p, _ in UPLOADS)):
+            try:  # before the file is taken in; the route itself checks it again
+                await asyncio.to_thread(require_admin, request)
+            except HTTPException as exc:
+                return JSONResponse({"detail": exc.detail}, exc.status_code, headers={"Connection": "close"})
         resp: Response = await call_next(request)
-        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
-        resp.headers.setdefault("X-Frame-Options", "DENY")
-        resp.headers.setdefault("Referrer-Policy", "same-origin")
-        resp.headers.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
-        resp.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
-        resp.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
-        resp.headers.setdefault("Content-Security-Policy", CSP)
-        if c.settings.hsts:
-            # Off by default: a reverse proxy (NPM) usually sets HSTS, and a duplicate header fails scanners.
-            resp.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
-        if request.url.path.startswith("/api/"):
-            resp.headers.setdefault("Cache-Control", "no-store")
-        else:
-            # Static files: always revalidate (cheap 304 via ETag), so a browser never keeps old JS after an update.
-            resp.headers.setdefault("Cache-Control", "no-cache")
+        for name, value in headers(request.url.path).items():
+            resp.headers.setdefault(name, value)
         return resp
 
     # Text files and JSON travel at about a third of their size (first visit 128 -> 37 kB).
     app.add_middleware(PageGZip, minimum_size=1000)
+    app.add_middleware(RequestLimits, headers=headers)
 
     app.include_router(auth_router)
     app.include_router(users_router)
@@ -332,6 +362,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
         return Response(body, media_type="text/plain; charset=utf-8")
 
     # async and without dependencies: it must answer while every worker thread is busy.
+    @app.head("/healthz", include_in_schema=False)
     @app.get("/healthz")
     async def healthz():
         try:
@@ -341,6 +372,10 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
         if c.db.disk_full:
             return JSONResponse({"ok": False, "version": __version__, "db": True, "disk": "full"}, status_code=503)
         return {"ok": True, "version": __version__, "db": True, "disk": "ok"}
+
+    @app.get("/api/{path:path}", include_in_schema=False)
+    def no_such_api(path: str):
+        raise HTTPException(404, "not_found")  # in JSON; other addresses get 404.html
 
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
     return app
@@ -457,6 +492,9 @@ class NoQuery(logging.Filter):
         return True
 
 
+SERVER = {"http": Protocol, "server_header": False, "timeout_graceful_shutdown": STOP_S}
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "admin":
         sys.exit(admin_cli(sys.argv[2:]))
@@ -481,7 +519,7 @@ def main() -> None:
             "LAI_PUBLIC_URL is set but LAI_FORWARDED_ALLOW_IPS is not: behind a reverse proxy on another host every "
             "user shares the proxy's address for the login limits. Set LAI_FORWARDED_ALLOW_IPS to the proxy's address."
         )
-    uvicorn.run(create_app(s), host=s.host, port=s.port, proxy_headers=True, forwarded_allow_ips=allow)
+    uvicorn.run(create_app(s), host=s.host, port=s.port, proxy_headers=True, forwarded_allow_ips=allow, **SERVER)
 
 
 if __name__ == "__main__":
