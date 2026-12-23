@@ -161,9 +161,7 @@ class PluginRegistry:
         return self.enabled_map().get(pid, False)
 
     def set_enabled(self, pid: str, value: bool) -> None:
-        stored = self.c.db.get_setting("plugins.enabled", {}) or {}
-        stored[pid] = value
-        self.c.db.set_setting("plugins.enabled", stored)
+        self.c.db.update_setting("plugins.enabled", lambda stored: {**(stored or {}), pid: value})
 
     @staticmethod
     def _guard(pid: str):

@@ -40,6 +40,8 @@ _AUTH = re.compile(r"(?i)(\b(?:proxy-)?authorization[\"']?\s*[:=]\s*[\"']?)[^\r\
 # Names on private networks, and the name of this machine.
 _LOCAL_HOST = re.compile(r"(?i)\b(?:[a-z0-9-]+\.)+(?:lan|local|localdomain|home|internal|intern|intranet|home\.arpa)\b")
 _HOSTNAME = "" if platform.node().lower() in ("localhost", "lokale-ai", "lokaleai") else platform.node()
+# Numbers and ids that differ every time: the same error should be one row with a count.
+_VARIES = re.compile(r"0x[0-9a-f]+|\b(?=[a-z-]*\d)[0-9a-f][0-9a-f-]{7,}\b|\d+", re.I)
 _HOME = re.compile(r"/(home|Users)/[^/\s\"']+")
 
 
@@ -72,13 +74,15 @@ def record(c: Context, source: str, message: str, detail: str = "") -> int | Non
         message = redact(str(message))[:500]
         detail = redact(detail)[-20000:]
         last_frame = next((ln.strip() for ln in reversed(detail.splitlines()) if ln.strip().startswith("File ")), "")
-        fp = hashlib.sha256(f"{source}|{message[:200]}|{last_frame}|{__version__}".encode()).hexdigest()[:24]
+        what = _VARIES.sub("#", f"{source}|{message[:200]}")
+        fp = hashlib.sha256(f"{what}|{last_frame}|{__version__}".encode()).hexdigest()[:24]
         now = time.time()
         c.db.execute(
             "INSERT INTO crashes(first_ts,last_ts,count,fingerprint,source,message,detail,version) VALUES(?,?,1,?,?,?,?,?) "
             "ON CONFLICT(fingerprint) DO UPDATE SET last_ts=excluded.last_ts, count=count+1, detail=excluded.detail",
             (now, now, fp, source[:80], message, detail, __version__),
         )
+        c.db.trim_crashes()
         row = c.db.one("SELECT id FROM crashes WHERE fingerprint=?", (fp,))
         return row["id"] if row else None
     except Exception:  # noqa: BLE001

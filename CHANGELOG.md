@@ -10,8 +10,12 @@
 - Unknown or unreadable states are named instead of guessed: a failed check for updates, a metering proxy that does not run, an authenticator secret that no longer matches `LAI_SECRET_KEY`, tokens that were not measured.
 - `LAI_RETENTION_DAYS=0` keeps usage and charts for ever.
 - The Dutch installation guide has the full table of settings.
+- `lokale-ai backup` puts the database, settings, keys, plugins and service settings in one file. The installer runs it every day (`LAI_BACKUP_DIR`).
+- `LAI_AUDIT_DAYS` sets how long the audit log is kept.
 
 ### Changed
+- Only one app can use a data directory at a time, and an older version refuses a database that a newer one has changed. In Docker a copy of the database is kept before a new version changes it.
+- `/healthz` notices a database that is gone, replaced or not readable.
 - `--no-firewall` and `--allow-from` are stored (`LAI_FIREWALL`, `LAI_ALLOW_FROM`), and later updates keep the choice.
 - `--rollback` restores the database that belongs to the previous version and first makes a backup of the current one, so it can be undone. Without room for that backup it stops; `--rollback --no-backup` goes back anyway.
 - An update checks the free disk space first, and only one install, update or rollback runs at a time.
@@ -26,6 +30,9 @@
 - Catalog: a failed reinstall keeps existing data, a port that another program uses no longer counts as an installed service, and what you typed survives a refresh of the page.
 - Metering proxy: a port that is in use no longer stops the app. Failed, aborted and very large requests are counted, and so are apps that call Ollama directly next to the proxy.
 - Usage: a slow or very long Ollama log no longer loses requests.
+- Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.
+- Cleaning up a lot of old data no longer holds up the app, and the space is given back. The crash log keeps at most 500 different errors.
+- An update that needs more than 30 seconds for a large database is no longer taken for a failure.
 - Ollama: embedding models can be loaded, the Load list also works without the Model library plugin, and a connection error gives a clear message.
 - Models: finished downloads leave the list, "Download anyway" is available after a size check, and free space is not shown when it cannot be measured.
 - Plugin settings with a wrong structure are refused instead of breaking a page, also when they were stored by an older version.

@@ -717,10 +717,13 @@ def add_user(body: NewUserIn, admin: User = Depends(require_admin), c: Context =
     # "Admin" and "admin" would be two accounts that look the same in the audit log: one is enough.
     if c.db.one("SELECT 1 FROM users WHERE username=? COLLATE NOCASE", (username,)):
         raise HTTPException(409, "user_exists")
-    c.db.execute(
-        "INSERT INTO users(username,pw_hash,role,created,must_change_pw) VALUES(?,?,?,?,1)",
-        (username, hash_password(body.password), body.role, time.time()),
-    )
+    try:
+        c.db.execute(
+            "INSERT INTO users(username,pw_hash,role,created,must_change_pw) VALUES(?,?,?,?,1)",
+            (username, hash_password(body.password), body.role, time.time()),
+        )
+    except sqlite3.IntegrityError:  # made by someone else just now
+        raise HTTPException(409, "user_exists") from None
     c.db.audit(admin.username, "user_added", {"username": username, "role": body.role})
     return {"ok": True}
 

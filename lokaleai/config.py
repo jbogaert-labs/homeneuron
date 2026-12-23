@@ -80,6 +80,7 @@ class Settings:
     )
     ollama_models_dir: str = field(default_factory=lambda: os.environ.get("LAI_OLLAMA_MODELS_DIR", ""))
     retention_days: int = field(default_factory=lambda: _int("LAI_RETENTION_DAYS", 30))
+    audit_days: int = field(default_factory=lambda: _int("LAI_AUDIT_DAYS", 365))
     # Secure cookies: LAI_SECURE_COOKIES, else on when LAI_PUBLIC_URL is https://.
     secure_cookies: bool = field(
         default_factory=lambda: _bool(

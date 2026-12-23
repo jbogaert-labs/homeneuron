@@ -76,6 +76,9 @@ jobs:
           sudo test -f /root/lokale-ai-admin.txt
           sudo du -sm /opt/lokale-ai /var/lib/lokale-ai  # the README names a figure
           sudo /opt/lokale-ai/current/venv/bin/python -m lokaleai.helper --check | grep -q '"ok": true'
+          systemctl is-active lokale-ai-backup.timer
+          sudo systemctl start lokale-ai-backup.service
+          sudo sh -c 'tar -tzf /var/lib/lokale-ai-backups/daily/lokale-ai-*.tar.gz' | grep -qx var/lib/lokale-ai/lokaleai.db
           sudo ./deploy/install.sh --no-firewall --managed-by clusterforge --lang nl
           sudo grep -q '^LAI_MANAGED_BY=clusterforge$' /etc/lokale-ai.env
           # The same version twice: there is no earlier one to go back to, and the app keeps running.

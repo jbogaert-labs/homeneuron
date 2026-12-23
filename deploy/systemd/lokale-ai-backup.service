@@ -1,0 +1,12 @@
+[Unit]
+Description=HomeNeuron backup (database, settings, keys, plugins)
+
+[Service]
+Type=oneshot
+# Root, because the settings and the catalog services are only readable for root. The data directory is read by a
+# process that runs as the service user.
+EnvironmentFile=/etc/lokale-ai.env
+ExecStart=/opt/lokale-ai/current/venv/bin/lokale-ai backup --scheduled
+UMask=0077
+NoNewPrivileges=yes
+Nice=10

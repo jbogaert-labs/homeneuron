@@ -38,14 +38,19 @@ with zipfile.ZipFile(whl) as src, zipfile.ZipFile(whl + ".new", "w", zipfile.ZIP
         if name == "lokaleai/__init__.py":
             data = re.sub(rb'__version__ = "[^"]+"', f'__version__ = "{version}"'.encode(), data)
         if name == "lokaleai/main.py" and works == "full":  # changes the database, fills the disk and stops
-            new = data.replace(b"    uvicorn.run(create_app(s)", b"    import shutil\n    create_app(s).state.ctx.db.execute(\"UPDATE users SET username='broken'\")\n"
+            new = data.replace(b"    try:\n        app = create_app(s)", b"    import shutil\n    create_app(s).state.ctx.db.execute(\"UPDATE users SET username='broken'\")\n"
                                b"    with open(s.data_dir / 'junk', 'wb') as f:\n        while shutil.disk_usage(s.data_dir).free > 3 << 20:\n            f.write(b'x' * 65536), f.flush()\n"
-                               b"    os._exit(1)\n    uvicorn.run(create_app(s)")
+                               b"    os._exit(1)\n    try:\n        app = create_app(s)")
             assert new != data
             data = new
         if name == "lokaleai/main.py" and works == "0":
-            new = data.replace(b"    uvicorn.run(create_app(s)", b"    create_app(s).state.ctx.db.execute(\"UPDATE users SET username='broken'\")\n"
-                               b"    sys.exit(1)\n    uvicorn.run(create_app(s)")
+            new = data.replace(b"    try:\n        app = create_app(s)", b"    create_app(s).state.ctx.db.execute(\"UPDATE users SET username='broken'\")\n"
+                               b"    sys.exit(1)\n    try:\n        app = create_app(s)")
+            assert new != data
+            data = new
+        if name == "lokaleai/main.py" and works == "slow":  # a migration that takes longer than the normal wait
+            new = data.replace(b"    uvicorn.run(app, host", b"    m = s.data_dir / 'lokaleai.db.migrating'\n    m.touch()\n"
+                               b"    time.sleep(40)\n    m.unlink()\n    uvicorn.run(app, host")
             assert new != data
             data = new
         dst.writestr(name, data)
@@ -58,6 +63,7 @@ PY
 variant next 98.0.0 1
 variant broken 99.0.0 0
 variant filler 99.1.0 full
+variant slow 98.5.0 slow
 
 step "A new install that cannot start is undone"
 refused "$B/deploy/install.sh" --set LAI_HOST=192.0.2.1
@@ -165,6 +171,37 @@ step "--no-firewall is remembered"
 "$B/deploy/install.sh" --no-firewall
 "$W/next/deploy/install.sh" --port 8095
 [[ -z "$(rules)" ]] || fail "rules changed: $(rules)"
+
+step "An update that needs a long time for the database is not a failure"
+"$W/slow/deploy/install.sh"
+up 8095 98.5.0
+
+step "Backup, and restore on an empty machine as in docs/install.md"
+mkdir -p /var/lib/lokale-ai-services/example /var/lib/lokale-ai/plugins/demo
+echo 'API_KEY=x' > /var/lib/lokale-ai-services/example/.env
+echo '{}' > /var/lib/lokale-ai/plugins/demo/manifest.json
+ln -s /etc/shadow /var/lib/lokale-ai/plugins/demo/link
+chown -Rh lokaleai: /var/lib/lokale-ai/plugins
+sql "UPDATE users SET username='from-backup'"
+KEY="$(grep '^LAI_SECRET_KEY=' "$ENVF")"
+/opt/lokale-ai/current/venv/bin/lokale-ai backup "$W/backup"
+FILE="$(echo "$W"/backup/lokale-ai-*.tar.gz)"
+[[ "$(stat -c %a "$FILE")" == 600 ]] || fail "backup is readable for others"
+refused grep -q shadow <<<"$(tar -tvzf "$FILE")"
+[[ -f /etc/systemd/system/lokale-ai-backup.timer ]] || fail "no daily backup"
+/opt/lokale-ai/current/deploy/install.sh --uninstall --purge
+[[ ! -e /etc/systemd/system/lokale-ai-backup.timer ]] || fail "timer left behind"
+"$W/next/deploy/install.sh" --no-firewall
+systemctl stop lokale-ai
+rm -f /var/lib/lokale-ai/lokaleai.db-wal /var/lib/lokale-ai/lokaleai.db-shm
+tar -xzpf "$FILE" -C /
+systemctl start lokale-ai
+sleep 5
+up 8095 98.0.0
+[[ "$(sql 'SELECT username FROM users')" == from-backup ]] || fail "database not restored"
+[[ "$(grep '^LAI_SECRET_KEY=' "$ENVF")" == "$KEY" ]] || fail "key not restored"
+[[ "$(stat -c %U /var/lib/lokale-ai/lokaleai.db)" == lokaleai ]] || fail "wrong owner"
+[[ -f /var/lib/lokale-ai-services/example/.env && -f /var/lib/lokale-ai/plugins/demo/manifest.json ]] || fail "not everything restored"
 
 step "Remove everything, also the settings of catalog services"
 mkdir -p /var/lib/lokale-ai-services/example
