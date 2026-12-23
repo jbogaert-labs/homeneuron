@@ -296,3 +296,39 @@ def test_helper_protected_adopted_stack(helper_env):
     cfg, _ = helper_env
     for action in ("stop", "restart", "up"):
         assert helper.handle(cfg, {"op": "compose", "id": "aiverslag", "action": action})["error"] == "protected"
+
+
+def test_install_without_docker_says_what_is_missing(helper_env, tmp_path):
+    cfg, _ = helper_env
+    req = {"op": "install", "id": "wyoming-piper"}
+    cfg.docker = str(tmp_path / "no-such-docker")
+    assert helper.handle(cfg, req)["error"] == "docker_missing"
+    old = tmp_path / "docker-without-compose"
+    old.write_text("#!/bin/sh\necho \"unknown shorthand flag: 'p' in -p\" >&2\nexit 125\n")
+    old.chmod(0o755)
+    cfg.docker = str(old)
+    assert helper.handle(cfg, req)["error"] == "compose_missing"
+    assert not (cfg.services / "wyoming-piper").exists()
+    core = Path(helper.__file__).parent / "static" / "i18n"
+    for lang in ("en", "nl"):
+        texts = json.loads((core / f"{lang}.json").read_text())
+        assert {"err.docker_missing", "err.compose_missing"} <= set(texts)
+
+
+def test_open_webui_new_is_local_and_existing_keeps_its_address(helper_env):
+    cfg, _ = helper_env
+    d = cfg.services / "open-webui"
+    bind = lambda: helper._read_env(d / ".env").get("BIND")  # noqa: E731
+    assert helper.handle(cfg, {"op": "install", "id": "open-webui"})["ok"]
+    assert bind() == "127.0.0.1" and "${BIND:-127.0.0.1}" in (d / "compose.yml").read_text()
+
+    # An installation that listens on the network, with and without the setting in its file.
+    for stored in ("PORT=3080\nBIND=0.0.0.0\n", "PORT=3080\n"):
+        (d / ".env").write_text(stored)
+        (d / "compose.yml").write_text("services: {} # as installed\n")
+        assert helper.handle(cfg, {"op": "update", "id": "open-webui"})["ok"]
+        assert (d / ".env").read_text() == stored and "as installed" in (d / "compose.yml").read_text()
+        assert helper.handle(cfg, {"op": "configure", "id": "open-webui", "env": {"PORT": "3090"}})["ok"]
+        assert bind() == "0.0.0.0"
+    assert helper.handle(cfg, {"op": "configure", "id": "open-webui", "env": {"BIND": "127.0.0.1"}})["ok"]
+    assert bind() == "127.0.0.1"

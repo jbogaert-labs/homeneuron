@@ -79,8 +79,11 @@ HELP
   shift
 done
 
-say() { printf '\033[1;34m[lokale-ai]\033[0m %s\n' "$*"; }
-die() { printf '\033[1;31m[lokale-ai]\033[0m %s\n' "$*" >&2; exit 1; }
+# Colours only on a terminal: in the update log they would show up as codes.
+BLUE="" RED="" OFF=""
+if [[ -t 1 && -t 2 ]]; then BLUE=$'\033[1;34m' RED=$'\033[1;31m' OFF=$'\033[0m'; fi
+say() { printf '%s[lokale-ai]%s %s\n' "$BLUE" "$OFF" "$*"; }
+die() { printf '%s[lokale-ai]%s %s\n' "$RED" "$OFF" "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "$(t "Run as root." "Voer uit als root.")"
 [[ $NO_BACKUP == 0 || $ACTION == rollback ]] || die "$(t "--no-backup only goes with --rollback." "--no-backup kan alleen samen met --rollback.")"
 
@@ -777,8 +780,16 @@ if [[ $WITH_OLLAMA == 1 ]]; then
     fi
     rm -f "$OLOG"
   fi
-elif ! curl -fsS --max-time 5 http://127.0.0.1:11434/api/version >/dev/null 2>&1; then
-  say "$(t "Ollama does not answer on 127.0.0.1:11434. Install it under Plugins in the web interface, or run this with --with-ollama." "Ollama antwoordt niet op 127.0.0.1:11434. Installeer het onder Plugins in de webinterface, of voer dit uit met --with-ollama.")"
+else
+  OLLAMA="$(env_get LAI_OLLAMA_URL)"
+  OLLAMA="${OLLAMA:-http://127.0.0.1:11434}"
+  if curl -fsS --max-time 5 "${OLLAMA%/}/api/version" >/dev/null 2>&1; then
+    :
+  elif [[ $OLLAMA =~ ^http://(127\.0\.0\.1|localhost)(:|/|$) ]]; then
+    say "$(t "Ollama does not answer on $OLLAMA. Install it under Plugins in the web interface, or run this with --with-ollama." "Ollama antwoordt niet op $OLLAMA. Installeer het onder Plugins in de webinterface, of voer dit uit met --with-ollama.")"
+  else
+    say "$(t "Ollama does not answer on $OLLAMA (LAI_OLLAMA_URL). Check that it runs there and can be reached from this machine." "Ollama antwoordt niet op $OLLAMA (LAI_OLLAMA_URL). Kijk na of het daar draait en vanaf deze machine bereikbaar is.")"
+  fi
 fi
 
 # Keep the last 3 releases (version order: 0.3.10 is newer than 0.3.9).

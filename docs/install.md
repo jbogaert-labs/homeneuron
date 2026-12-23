@@ -8,7 +8,8 @@
   admin action with MFA, and unload/delete need the model name typed as confirmation.
 * The metering proxy is **off** by default. Clients only pass through it once you point them at it.
 * Root actions go through a small root helper (`lokale-ai-helper`) with a fixed list of operations.
-* No telemetry. Runs as its own unprivileged user with systemd sandboxing.
+* No telemetry. The app only goes online by itself to look for a new version on GitHub (`LAI_UPDATE_REPO=off` stops that);
+  the size check of a model asks `registry.ollama.ai`. Runs as its own unprivileged user with systemd sandboxing.
 * Sends its own security headers (CSP, frame-ancestors, nosniff, Referrer-Policy, Permissions-Policy),
   so it is also safe without a reverse proxy. HSTS is off by default because a proxy usually sets it;
   turn it on with `LAI_HSTS=1` when the app itself is served over HTTPS.
@@ -260,6 +261,17 @@ not on the list, and names it below the table.
 Built-in plugins can be switched on and off and configured under Admin > Plugins. External plugins
 (zip with `manifest.json`, `plugin.py`, `ui.js`) can be installed from the dashboard when
 `LAI_ALLOW_EXTERNAL_PLUGINS=1`. See [docs/plugins.md](plugins.md) ([Nederlands](plugins.nl.md)).
+
+### Open WebUI from another computer
+
+A new Open WebUI listens on `127.0.0.1`: only the machine itself can open it. Two ways to use it from another computer:
+
+- An SSH tunnel: `ssh -L 3080:127.0.0.1:3080 <host>`, then open `http://localhost:3080`.
+- Open it to the network: create your account first (for example through the tunnel), then set the listen address to
+  `0.0.0.0` under Plugins > Open WebUI > Settings and choose "Save and restart". Open it at `http://<host>:3080`. With a
+  firewall on the machine, allow the port for your network: `sudo ufw allow proto tcp from 192.168.1.0/24 to any port 3080`.
+
+Installations that were already there keep their listen address, also after an update.
 
 ## Development
 

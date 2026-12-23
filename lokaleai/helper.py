@@ -197,6 +197,13 @@ def _compose(cfg: Config, sid: str, *args: str, timeout: int = 600) -> dict:
     return _run(cmd, timeout=timeout, cwd=d, keep=MAX_REPLY // 4 if args[0] == "ps" else 4000)
 
 
+def _docker_missing(cfg: Config) -> str | None:
+    """Error code when containers cannot run here: no docker, or docker without its Compose plugin."""
+    if _run([cfg.docker, "compose", "version"], timeout=30)["ok"]:
+        return None
+    return "compose_missing" if shutil.which(cfg.docker) else "docker_missing"
+
+
 def _has_volumes(cfg: Config, sid: str) -> bool:
     """Whether Docker volumes of this stack exist (e.g. kept by an earlier removal). True when that is unknown."""
     label = f"label=com.docker.compose.project=lai-{sid}"
@@ -249,8 +256,9 @@ def value_ok(var: dict, val: str, port_var: str | None = None) -> bool:
     return bool(NAME_RE.fullmatch(val))
 
 
-def _build_env(manifest: dict, env_in: dict, old: dict[str, str]) -> tuple[dict[str, str], str | None]:
-    """Only declared variables, each checked against its declared type. Secrets: an empty value keeps the old one."""
+def _build_env(manifest: dict, env_in: dict, old: dict[str, str], installed: bool = False) -> tuple[dict[str, str], str | None]:
+    """Only declared variables, each checked against its declared type. Secrets: an empty value keeps the old one.
+    "unset" in the manifest is what an installation from before the variable existed does: it keeps doing that."""
     env: dict[str, str] = {}
     for var in manifest.get("env", []):
         key = var["key"]
@@ -260,7 +268,8 @@ def _build_env(manifest: dict, env_in: dict, old: dict[str, str]) -> tuple[dict[
             if secret and val == "" and key in old:
                 val = old[key]
         else:
-            val = old.get(key, str(var.get("default", "")))
+            default = var.get("unset", var.get("default", "")) if installed else var.get("default", "")
+            val = old.get(key, str(default))
         if not value_ok(var, val, manifest.get("port_var")):
             return {}, f"bad_value:{key}"
         env[key] = val
@@ -368,6 +377,8 @@ def handle(cfg: Config, req: dict) -> dict:
         env, err = _build_env(manifest, req.get("env") or {}, {})
         if err:
             return {"ok": False, "error": err}
+        if err := _docker_missing(cfg):
+            return {"ok": False, "error": err}
         kept = _has_volumes(cfg, sid)
         dst.mkdir(parents=True, mode=0o750)
         shutil.copy2(src / "compose.yml", dst / "compose.yml")
@@ -385,7 +396,7 @@ def handle(cfg: Config, req: dict) -> dict:
             return {"ok": False, "error": "not_installed"}
         manifest = json.loads((src / "manifest.json").read_text())
         old = _read_env(dst / ".env")
-        env, err = _build_env(manifest, req.get("env") or {}, old)
+        env, err = _build_env(manifest, req.get("env") or {}, old, installed=True)
         if err:
             return {"ok": False, "error": err}
         shutil.copy2(dst / ".env", dst / ".env.bak")

@@ -11,7 +11,8 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   const p = await b.newPage({ viewport: { width: 1360, height: 900 }, locale: process.env.UI_LANG || 'nl-BE' });
   const errs = [];
   p.on('pageerror', (e) => errs.push(e.message));
-  p.on('console', (m) => m.type() === 'error' && !/status of 502/.test(m.text()) && errs.push(m.text())); // 502: played below
+  let refusing = false; // the test itself answers 403 for a moment; 502: played below
+  p.on('console', (m) => m.type() === 'error' && !(refusing ? /status of (502|403)/ : /status of 502/).test(m.text()) && errs.push(m.text()));
   await p.goto(BASE + '/');
   await p.fill('input[name=u]', 'admin');
   await p.fill('input[name=p]', 'een-lang-wachtwoord');
@@ -177,6 +178,18 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   await p.goto(BASE + '/?offline'); await p.waitForSelector('#main button');
   await p.unroute('**/i18n/*');
   await p.click('#main button'); await p.waitForSelector('#ov .card');
+  // An administrator without two-factor authentication: no page that keeps loading, no wrong "no models".
+  const locked = (r) => r.fulfill({ status: 403, json: { detail: 'mfa_setup_required' } });
+  refusing = true;
+  await p.route('**/api/crash', locked); await p.route('**/api/p/ollama/models', locked);
+  await go('#/admin/crash'); await p.waitForSelector('#main .card'); await p.waitForTimeout(300);
+  if (await p.$('#cr')) errs.push('crash log keeps loading without two-factor authentication');
+  await go('#/p/ollama'); await p.waitForSelector('#load p.muted');
+  const lang = await p.evaluate(() => document.documentElement.lang);
+  const noModels = lang === 'nl' ? 'Nog geen modellen' : 'No models';
+  if ((await p.textContent('#load')).includes(noModels)) errs.push('says that there are no models when it may not look');
+  await p.unroute('**/api/crash'); await p.unroute('**/api/p/ollama/models');
+  refusing = false;
   // Words in the address do not end up on the page.
   await go('#/account?error=call-this-number'); await p.waitForSelector('#main [role=alert]');
   if ((await p.textContent('#main')).includes('call-this-number')) errs.push('text from the address is shown');
@@ -190,6 +203,16 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   if (SHOTS) await p.screenshot({ path: `${SHOTS}/mfa.png`, fullPage: true });
   await p.click('#other');
   await p.waitForSelector('input[name=u]');
+  // A viewer who types the address of an admin page gets the overview.
+  await p.fill('input[name=u]', 'twice');
+  await p.fill('input[name=p]', 'een-lang-wachtwoord');
+  await p.click('button.primary');
+  await p.waitForSelector('#pw');
+  await p.fill('#pw input[name=n]', 'een-nieuw-wachtwoord'); await p.fill('#pw input[name=n2]', 'een-nieuw-wachtwoord');
+  await p.click('#pw button');
+  await p.waitForSelector('#ov .card');
+  await go('#/admin'); await p.waitForTimeout(500);
+  if (!(await p.$('#ov .card')) || (await p.$('#main .err'))) errs.push('a viewer lands on a broken admin page');
   await b.close();
   if (errs.length) { console.error('UI errors:', errs); process.exit(1); }
   console.log('UI smoke OK');

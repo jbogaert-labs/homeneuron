@@ -9,11 +9,18 @@
 ### Changed
 - Only one app can use a data directory at a time, and an older version refuses a database that a newer one has changed. In Docker a copy of the database is kept before a new version changes it.
 - `/healthz` notices a database that is gone, replaced or not readable.
+- Open WebUI, when newly installed from the Plugins page, listens on this machine only. The guide explains how to open it from another computer. Existing installations keep their setting.
 
 ### Fixed
 - Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.
 - Cleaning up a lot of old data no longer holds up the app, and the space is given back. The crash log keeps at most 500 different errors.
 - An update that needs more than 30 seconds for a large database is no longer taken for a failure.
+- Plugins: without Docker, or without its Compose plugin, an installation says what is missing instead of showing a system error.
+- In a container, the hint for an Ollama that is not reachable no longer asks to open Ollama to the whole network when that is not needed.
+- The one-line install also works when `/tmp` is mounted `noexec`, and the installer looks for Ollama at the address in `LAI_OLLAMA_URL`.
+- The update log no longer shows colour codes.
+- Before two-factor authentication is set up, Running models no longer says that there are no models, and the crash log page no longer keeps loading. Opening an admin page as a viewer goes to the overview.
+- Services: an app that got a name later is listed once under "Used by". The audit log says that an installation started, not that it succeeded. Download sizes follow the language of the interface.
 
 ## 0.8.0
 

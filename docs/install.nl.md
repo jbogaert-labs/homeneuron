@@ -7,7 +7,8 @@
 * Alleen lezen tegenover andere diensten. Niets wordt ontladen, verwijderd of aangepast zonder
   expliciete actie van een beheerder met MFA; ontladen en verwijderen vragen de getypte modelnaam.
 * De meetproxy staat standaard **uit**. Clients gaan er pas door als jij ze ernaar laat wijzen.
-* Geen telemetrie. Draait als eigen gebruiker zonder rechten, met systemd-sandboxing.
+* Geen telemetrie. De app gaat alleen vanzelf online om op GitHub te kijken of er een nieuwe versie is
+  (`LAI_UPDATE_REPO=off` zet dat uit); de groottecontrole van een model vraagt `registry.ollama.ai`. Draait als eigen gebruiker zonder rechten, met systemd-sandboxing.
 * Acties die root nodig hebben gaan via een kleine root-helper (`lokale-ai-helper`) met een vaste
   lijst handelingen: systemd-units starten/stoppen (nooit ssh, docker, Proxmox, firewall of zichzelf)
   en alleen stacks uit de meegeleverde catalogus beheren.
@@ -265,6 +266,17 @@ toont geen knoppen voor een unit die niet op de lijst staat, en noemt hem onder 
 Ingebouwde plugins zet je aan en uit en stel je in onder Beheer > Plugins. Externe plugins (zip met
 `manifest.json`, `plugin.py`, `ui.js`) kan je vanuit het dashboard installeren als
 `LAI_ALLOW_EXTERNAL_PLUGINS=1`. Zie [docs/plugins.nl.md](plugins.nl.md).
+
+### Open WebUI vanaf een andere computer
+
+Een nieuwe Open WebUI luistert op `127.0.0.1`: alleen de machine zelf kan hem openen. Vanaf een andere computer kan het op twee manieren:
+
+- Een SSH-tunnel: `ssh -L 3080:127.0.0.1:3080 <host>`, en open daarna `http://localhost:3080`.
+- Openzetten voor het netwerk: maak eerst je account aan (bijvoorbeeld via de tunnel), zet daarna het luisteradres op
+  `0.0.0.0` onder Plugins > Open WebUI > Instellingen en kies "Opslaan en herstarten". Open hem op `http://<host>:3080`. Staat er
+  een firewall op de machine, laat de poort dan toe voor je netwerk: `sudo ufw allow proto tcp from 192.168.1.0/24 to any port 3080`.
+
+Installaties die er al waren, houden hun luisteradres, ook na een update.
 
 ## Ontwikkelen
 

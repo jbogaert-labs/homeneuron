@@ -36,8 +36,8 @@ export default {
     c.every(15000, () => draw(now, c, false).catch(() => {}));
     if (c.isAdmin) {
       const box = root.querySelector('#load');
-      const lib = await c.api('/models').catch(() => ({ models: [] }));
-      box.innerHTML = `<h2>${c.esc(c.t('load'))}</h2>${lib.models.length ? '' : `<p class="muted">${c.esc(c.t('no_models'))}</p>`}<form class="row" ${lib.models.length ? '' : 'hidden'}><select name="m" aria-label="${c.esc(c.t('model'))}">${lib.models.map((m) => `<option>${c.esc(m)}</option>`).join('')}</select><label class="row">${c.esc(c.t('keep_alive'))} <select name="k"><option>5m</option><option selected>30m</option><option>2h</option><option value="-1">${c.esc(c.t('forever'))}</option></select></label><button class="primary">${c.esc(c.t('load'))}</button></form>`;
+      const lib = await c.api('/models').catch((e) => ({ models: [], error: c.errText(e) }));
+      box.innerHTML = `<h2>${c.esc(c.t('load'))}</h2>${lib.models.length ? '' : `<p class="muted">${c.esc(lib.error || c.t('no_models'))}</p>`}<form class="row" ${lib.models.length ? '' : 'hidden'}><select name="m" aria-label="${c.esc(c.t('model'))}">${lib.models.map((m) => `<option>${c.esc(m)}</option>`).join('')}</select><label class="row">${c.esc(c.t('keep_alive'))} <select name="k"><option>5m</option><option selected>30m</option><option>2h</option><option value="-1">${c.esc(c.t('forever'))}</option></select></label><button class="primary">${c.esc(c.t('load'))}</button></form>`;
       box.querySelector('form').onsubmit = async (e) => {
         e.preventDefault(); const btn = e.target.querySelector('button'); btn.disabled = true;
         try { await c.api('/load', { body: { model: e.target.m.value, keep_alive: e.target.k.value } }); await draw(now, c, false); } catch (err) { c.toast(c.errText(err)); }

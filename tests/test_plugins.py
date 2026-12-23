@@ -498,3 +498,17 @@ def test_audit_limit_and_healthz(admin):
     assert len(admin.get("/api/audit?limit=-1").json()) <= 1
     h = admin.get("/healthz").json()
     assert h["ok"] and h["db"]
+
+
+def test_client_named_later_is_listed_once(admin):
+    """Requests from before (address) and after (name) an app got its name are the same app."""
+    admin.post("/api/plugins/usage/config", json={"clients": {"10.0.0.5": "Media"}})
+    admin.post(
+        "/api/plugins/services/config", json={"services": [{"name": "Ollama", "url": "http://127.0.0.1:11434/api/version"}]}
+    )
+    for client in ("10.0.0.5", "Media"):
+        admin.ctx.db.execute(
+            "INSERT INTO requests(ts,client,source,endpoint) VALUES(?,?,?,?)", (time.time(), client, "log", "/api/chat")
+        )
+    rows = {x["name"]: x for x in admin.get("/api/p/services/status").json()["services"]}
+    assert rows["Ollama"]["used_by"].count("Media") == 1

@@ -796,6 +796,7 @@ async function route() {
   renderNav(active);
   try {
     if (setupStep()) { await setupPage(setupStep()); return; }
+    if (h.startsWith('#/admin') && state.user.role !== 'admin') { location.replace('#/'); return; } // no link to it, but the address can be typed
     if (h.startsWith('#/p/')) await pluginPage(h.slice(4), r);
     else if (h === '#/admin') await adminPage(r);
     else if (h === '#/admin/look') lookPage();
@@ -806,7 +807,7 @@ async function route() {
     else await overviewPage(r);
   } catch (e) {
     if (r !== state.route) return;
-    if (e instanceof ApiError && e.detail === 'mfa_setup_required') { main.insertAdjacentHTML('afterbegin', `<p class="card">${esc(t('err.mfa_setup_required'))} <a href="#/account">${esc(t('account'))}</a></p>`); return; }
+    if (e instanceof ApiError && e.detail === 'mfa_setup_required') { $('#cr', main)?.remove(); if (!$('.card.warn', main)) main.insertAdjacentHTML('afterbegin', `<p class="card">${esc(t('err.mfa_setup_required'))} <a href="#/account">${esc(t('account'))}</a></p>`); return; }
     main.insertAdjacentHTML('beforeend', `<p class="err" role="alert">${esc(errText(e))}</p>${e instanceof ApiError && isAway(e) ? `<p><button id="again">${esc(t('try_again'))}</button></p>` : ''}`);
     if ($('#again', main)) $('#again', main).onclick = () => route();
   } finally {

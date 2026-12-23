@@ -81,7 +81,7 @@ HomeNeuron itself needs about 90 MB of disk and 60 to 80 MB of RAM (0.6.0 on a b
 | CPU | 1 core (amd64 or arm64) | 4+ cores |
 | RAM | 512 MB + model size | 8 GB+ (depends on the model) |
 | Disk | 200 MB, plus 3 GB for Ollama and the models | 50 GB+ for several models |
-| Software | Linux with systemd, Python 3.11+, Ollama (or `--with-ollama`) | Docker for the container-based plugins |
+| Software | Linux with systemd, Python 3.11+, Ollama (or `--with-ollama`) | Docker with the Compose plugin, for the container-based plugins |
 | Proxmox LXC | unprivileged, with nesting and keyctl enabled | |
 | GPU | not needed (small models run on CPU) | NVIDIA GPU with 8 GB+ VRAM |
 
