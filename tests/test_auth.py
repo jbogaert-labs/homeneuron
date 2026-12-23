@@ -1,4 +1,3 @@
-
 from lokaleai.security import hash_password, totp_now, verify_password, verify_totp
 from tests.conftest import last_code, setup_admin
 
