@@ -512,3 +512,11 @@ def test_client_named_later_is_listed_once(admin):
         )
     rows = {x["name"]: x for x in admin.get("/api/p/services/status").json()["services"]}
     assert rows["Ollama"]["used_by"].count("Media") == 1
+
+
+def test_downloads_do_not_name_the_user(admin):
+    """Who started one is in the audit log, for administrators."""
+    assert admin.post("/api/p/models/pull", json={"model": "tiny:1b", "force": True}).status_code == 200
+    pulls = admin.get("/api/p/models/pulls").json()
+    assert list(pulls) == ["tiny:1b"] and "admin" not in str(pulls)
+    assert any(r["action"] == "model_pull" and r["username"] == "admin" for r in admin.get("/api/audit").json())
