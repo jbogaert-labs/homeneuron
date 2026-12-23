@@ -28,16 +28,16 @@
 - Catalog: a failed reinstall keeps existing data, a port that another program uses no longer counts as an installed service, and what you typed survives a refresh of the page.
 - Metering proxy: a port that is in use no longer stops the app. Failed, aborted and very large requests are counted, and so are apps that call Ollama directly next to the proxy.
 - Usage: a slow or very long Ollama log no longer loses requests.
-- An unknown address shows a page instead of JSON, and `/healthz` also answers `HEAD` requests of monitoring tools.
 - Ollama: embedding models can be loaded, the Load list also works without the Model library plugin, and a connection error gives a clear message.
 - Models: finished downloads leave the list, "Download anyway" is available after a size check, and free space is not shown when it cannot be measured.
 - Plugin settings with a wrong structure are refused instead of breaking a page, also when they were stored by an older version.
+- The command line tool names a missing database or unreadable settings file instead of creating an empty database.
+- An unknown address shows a page instead of JSON, and `/healthz` also answers `HEAD` requests of monitoring tools.
 - A slow answer no longer replaces the page or the period you chose after it, a double click sends one request, and requests no longer pile up when the server is slow.
 - Without a connection the app says so and tries again by itself. Logging out is only shown when it worked.
 - Dialogs close when you leave the page, Enter confirms, and Escape puts the keyboard back where it was.
 - Accessibility: better contrast, words for status dots, spoken messages, and a title per page.
 - Numbers follow the language of the interface (4,9 GB in Dutch). The Overview loads faster on a slow connection.
-- The command line tool names a missing database or unreadable settings file instead of creating an empty database.
 - A stylesheet that a reverse proxy adds to the page (nginx `sub_filter`) works again. Since 0.6.0 the page was compressed, which kept the proxy from changing it.
 
 ### Security
