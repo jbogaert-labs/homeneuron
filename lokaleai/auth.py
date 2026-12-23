@@ -229,8 +229,9 @@ def ensure_setup_token(c: Context) -> str | None:
         if not token:
             token = secrets.token_urlsafe(12)
             f.parent.mkdir(parents=True, exist_ok=True)
-            f.write_text(token + "\n")
+            f.touch(0o600)  # before the token is in it
             f.chmod(0o600)
+            f.write_text(token + "\n")
         c.state["setup_token"] = token
     if os.environ.get("INVOCATION_ID"):
         # Under systemd the journal is readable by more than root: only say where the token is.
@@ -314,10 +315,13 @@ def status(request: Request, c: Context = Depends(ctx)):
 
     user = optional_user(request)
     needs_setup = c.db.one("SELECT 1 FROM users LIMIT 1") is None
+    if needs_setup and not c.state.get("setup_token"):  # the users were removed from the database while the app runs
+        with _SETUP_LOCK:
+            ensure_setup_token(c)
     return {
         "version": __version__,
         "needs_setup": needs_setup,
-        "setup_token": needs_setup and bool(c.state.get("setup_token")),
+        "setup_token": needs_setup,
         "oidc": {"enabled": c.settings.oidc_enabled, "label": c.settings.oidc_label},
         "user": user.public() if user and (user.mfa_ok or not user.totp_enabled) else None,
         "mfa_pending": bool(user and user.totp_enabled and not user.mfa_ok),
@@ -337,9 +341,9 @@ def setup(body: SetupIn, request: Request, response: Response, c: Context = Depe
     with _SETUP_LOCK:
         if c.db.one("SELECT 1 FROM users LIMIT 1"):
             raise HTTPException(409, "already_set_up")
-        want = c.state.get("setup_token")
+        want = c.state.get("setup_token") or ensure_setup_token(c)
         attempt = _Attempt((f"setup:{client_ip(request)}", _MAX_FAILS))
-        if want and not secrets.compare_digest(body.token.strip().encode()[:200], want.encode()):
+        if not want or not secrets.compare_digest(body.token.strip().encode()[:200], want.encode()):
             raise HTTPException(403, "bad_setup_token")
         attempt.undo()
         username = _norm(body.username)

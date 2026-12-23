@@ -1,5 +1,6 @@
 """When a session starts, what it may do and when it ends."""
 
+import os
 import time
 
 from fastapi.testclient import TestClient
@@ -126,3 +127,30 @@ def test_wrong_codes_do_not_lock_out_a_known_browser(admin):
     login(owner)
     assert code(owner, totp_now(secret, time.time() + 30)) == 200
     assert [code(owner, "wrong") for _ in range(9)][-1] == 429
+
+
+def test_setup_token_when_the_users_are_gone(client):
+    """Someone removed the accounts from the database by hand, to start over without a restart."""
+    setup_admin(client)
+    state, f = client.ctx.state, client.ctx.settings.setup_token_file
+    assert "setup_token" not in state and not f.exists()
+    client.ctx.db.execute("DELETE FROM users")
+    c, body = browser(client), {"username": "new", "password": PW}
+    assert c.post("/api/auth/setup", json=body).status_code == 403
+    assert c.get("/api/auth/status").json()["setup_token"] is True
+    assert c.post("/api/auth/setup", json=body | {"token": f.read_text().strip()}).status_code == 200
+    assert "setup_token" not in state and not f.exists()
+
+
+def test_setup_token_is_private_from_the_start(client, monkeypatch):
+    """The file never has wider rights, not even for a moment."""
+    f = client.ctx.settings.setup_token_file
+    client.ctx.state.pop("setup_token")
+    f.unlink()
+    monkeypatch.setattr(type(f), "chmod", lambda *args: None)
+    old = os.umask(0o022)
+    try:
+        token = auth.ensure_setup_token(client.ctx)
+    finally:
+        os.umask(old)
+    assert f.read_text().strip() == token and f.stat().st_mode & 0o777 == 0o600

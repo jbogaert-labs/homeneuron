@@ -15,6 +15,7 @@
 - Linking your account to SSO is finished in the same session that started it. After a change of SSO provider (`LAI_OIDC_ISSUER`) everyone links their account again.
 - A browser where you logged in before has its own limit for two-factor codes, as it already had for passwords.
 - The metering proxy does not pass on cookies, and requests to other services do not keep them.
+- The first-run page always asks for the setup token, also when the accounts were removed from the database while the app runs.
 
 ### Fixed
 - Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.
