@@ -43,7 +43,7 @@ async function draw(root, c) {
     const job = m.job;
     const busy = job && job.status === 'running';
     const chips = [m.gpu ? c.t('gpu') : c.t('cpu'), c.t('kind_' + m.kind)];
-    if (m.size_gb) chips.push(`${c.t('size')} ~${m.size_gb} GB`);
+    if (m.size_gb) chips.push(`${c.t('size')} ~${c.fmt.num(m.size_gb)} GB`);
     let h = `<div class="card"><h2>${c.esc(L(m.name))}</h2><p class="muted">${c.esc(L(m.description))}</p>
       <p>${chips.map((x) => `<span class="chip">${c.esc(x)}</span>`).join(' ')} <span class="chip mono">${c.esc(m.image)}</span></p>`;
     if (busy) return h + `<div data-job="${c.esc(m.id)}">${progress(job.progress, c)}</div></div>`;
@@ -87,7 +87,7 @@ async function draw(root, c) {
     e.preventDefault();
     const m = d.items[+f.dataset.f];
     const env = {}; (m.env || []).forEach((v) => (env[v.key] = f.elements[v.key].value.trim()));
-    const size = m.size_gb ? c.t('install_size', { n: m.size_gb }) : '';
+    const size = m.size_gb ? c.t('install_size', { n: c.fmt.num(m.size_gb) }) : '';
     if (!(await c.confirmBox(c.t('install_confirm', { name: L(m.name), size }), c.t('install')))) return;
     const btn = f.querySelector('button'); btn.disabled = true;
     try { await c.api('/install', { body: { id: m.id, env } }); } catch (err) { btn.disabled = false; c.toast(c.errText(err)); return; }

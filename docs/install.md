@@ -8,7 +8,8 @@
   admin action with MFA, and unload/delete need the model name typed as confirmation.
 * The metering proxy is **off** by default. Clients only pass through it once you point them at it.
 * Root actions go through a small root helper (`lokale-ai-helper`) with a fixed list of operations.
-* No telemetry. Runs as its own unprivileged user with systemd sandboxing.
+* No telemetry. The app only goes online by itself to look for a new version on GitHub (`LAI_UPDATE_REPO=off` stops that);
+  the size check of a model asks `registry.ollama.ai`. Runs as its own unprivileged user with systemd sandboxing.
 * Sends its own security headers (CSP, frame-ancestors, nosniff, Referrer-Policy, Permissions-Policy),
   so it is also safe without a reverse proxy. HSTS is off by default because a proxy usually sets it;
   turn it on with `LAI_HSTS=1` when the app itself is served over HTTPS.

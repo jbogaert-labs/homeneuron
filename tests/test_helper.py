@@ -296,3 +296,20 @@ def test_helper_protected_adopted_stack(helper_env):
     cfg, _ = helper_env
     for action in ("stop", "restart", "up"):
         assert helper.handle(cfg, {"op": "compose", "id": "aiverslag", "action": action})["error"] == "protected"
+
+
+def test_install_without_docker_says_what_is_missing(helper_env, tmp_path):
+    cfg, _ = helper_env
+    req = {"op": "install", "id": "wyoming-piper"}
+    cfg.docker = str(tmp_path / "no-such-docker")
+    assert helper.handle(cfg, req)["error"] == "docker_missing"
+    old = tmp_path / "docker-without-compose"
+    old.write_text("#!/bin/sh\necho \"unknown shorthand flag: 'p' in -p\" >&2\nexit 125\n")
+    old.chmod(0o755)
+    cfg.docker = str(old)
+    assert helper.handle(cfg, req)["error"] == "compose_missing"
+    assert not (cfg.services / "wyoming-piper").exists()
+    core = Path(helper.__file__).parent / "static" / "i18n"
+    for lang in ("en", "nl"):
+        texts = json.loads((core / f"{lang}.json").read_text())
+        assert {"err.docker_missing", "err.compose_missing"} <= set(texts)

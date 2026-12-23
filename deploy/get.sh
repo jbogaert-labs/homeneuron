@@ -20,8 +20,11 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 t() { if [[ ${LNG,,} == nl* ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
-say() { printf '\033[1;34m[lokale-ai]\033[0m %s\n' "$*"; }
-die() { printf '\033[1;31m[lokale-ai]\033[0m %s\n' "$*" >&2; exit 1; }
+# Colours only on a terminal: in the update log they would show up as codes.
+BLUE="" RED="" OFF=""
+if [[ -t 1 && -t 2 ]]; then BLUE=$'\033[1;34m' RED=$'\033[1;31m' OFF=$'\033[0m'; fi
+say() { printf '%s[lokale-ai]%s %s\n' "$BLUE" "$OFF" "$*"; }
+die() { printf '%s[lokale-ai]%s %s\n' "$RED" "$OFF" "$*" >&2; exit 1; }
 [[ $EUID -eq 0 ]] || die "$(t "Run as root (sudo bash)." "Voer uit als root (sudo bash).")"
 command -v curl >/dev/null || die "$(t "curl not found." "curl niet gevonden.")"
 command -v sha256sum >/dev/null || die "$(t "sha256sum not found." "sha256sum niet gevonden.")"
@@ -46,4 +49,5 @@ curl -fsSL -o "$TMP/$F" "$BASE/$F"
 curl -fsSL -o "$TMP/$F.sha256" "$BASE/$F.sha256"
 (cd "$TMP" && sha256sum -c "$F.sha256") || die "$(t "Checksum does not match. Nothing installed." "Checksum klopt niet. Niets geïnstalleerd.")"
 tar -C "$TMP" -xzf "$TMP/$F"
-"$TMP/lokale-ai-$VERSION/deploy/install.sh" "${ARGS[@]}"
+# With bash in front: /tmp can be mounted noexec.
+bash "$TMP/lokale-ai-$VERSION/deploy/install.sh" "${ARGS[@]}"

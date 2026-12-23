@@ -584,7 +584,8 @@ class ServicesPlugin(Plugin):
             if label == cl and IP_RE.match(cl):
                 host = await host_name(cl)
                 label = f"{host} ({cl})" if host else ("@local" if cl in ("127.0.0.1", "::1") else cl)
-            out.append(label)
+            if label not in out:  # requests from before and after the client got its name
+                out.append(label)
         return out
 
     async def collect(self, c: Context) -> None:

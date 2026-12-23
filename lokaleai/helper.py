@@ -197,6 +197,13 @@ def _compose(cfg: Config, sid: str, *args: str, timeout: int = 600) -> dict:
     return _run(cmd, timeout=timeout, cwd=d, keep=MAX_REPLY // 4 if args[0] == "ps" else 4000)
 
 
+def _docker_missing(cfg: Config) -> str | None:
+    """Error code when containers cannot run here: no docker, or docker without its Compose plugin."""
+    if _run([cfg.docker, "compose", "version"], timeout=30)["ok"]:
+        return None
+    return "compose_missing" if shutil.which(cfg.docker) else "docker_missing"
+
+
 def _has_volumes(cfg: Config, sid: str) -> bool:
     """Whether Docker volumes of this stack exist (e.g. kept by an earlier removal). True when that is unknown."""
     label = f"label=com.docker.compose.project=lai-{sid}"
@@ -367,6 +374,8 @@ def handle(cfg: Config, req: dict) -> dict:
         manifest = json.loads((src / "manifest.json").read_text())
         env, err = _build_env(manifest, req.get("env") or {}, {})
         if err:
+            return {"ok": False, "error": err}
+        if err := _docker_missing(cfg):
             return {"ok": False, "error": err}
         kept = _has_volumes(cfg, sid)
         dst.mkdir(parents=True, mode=0o750)

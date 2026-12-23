@@ -7,7 +7,8 @@
 * Alleen lezen tegenover andere diensten. Niets wordt ontladen, verwijderd of aangepast zonder
   expliciete actie van een beheerder met MFA; ontladen en verwijderen vragen de getypte modelnaam.
 * De meetproxy staat standaard **uit**. Clients gaan er pas door als jij ze ernaar laat wijzen.
-* Geen telemetrie. Draait als eigen gebruiker zonder rechten, met systemd-sandboxing.
+* Geen telemetrie. De app gaat alleen vanzelf online om op GitHub te kijken of er een nieuwe versie is
+  (`LAI_UPDATE_REPO=off` zet dat uit); de groottecontrole van een model vraagt `registry.ollama.ai`. Draait als eigen gebruiker zonder rechten, met systemd-sandboxing.
 * Acties die root nodig hebben gaan via een kleine root-helper (`lokale-ai-helper`) met een vaste
   lijst handelingen: systemd-units starten/stoppen (nooit ssh, docker, Proxmox, firewall of zichzelf)
   en alleen stacks uit de meegeleverde catalogus beheren.

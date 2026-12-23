@@ -81,7 +81,7 @@ pieken van 200 tot 330 MB bij het aanmelden. Ollama neemt ongeveer 3 GB schijf; 
 | CPU | 1 core (amd64 of arm64) | 4+ cores |
 | RAM | 512 MB + grootte van het model | 8 GB+ (afhankelijk van het model) |
 | Schijf | 200 MB, plus 3 GB voor Ollama en de modellen | 50 GB+ voor meerdere modellen |
-| Software | Linux met systemd, Python 3.11+, Ollama (of `--with-ollama`) | Docker voor de plugins in containers |
+| Software | Linux met systemd, Python 3.11+, Ollama (of `--with-ollama`) | Docker met de Compose-plugin, voor de plugins in containers |
 | Proxmox-LXC | unprivileged, met nesting en keyctl aan | |
 | GPU | niet nodig (kleine modellen draaien op de CPU) | NVIDIA-GPU met 8 GB+ VRAM |
 
