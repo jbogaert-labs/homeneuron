@@ -27,7 +27,7 @@ GitHub-release van `jbogaert-labs/lokale-ai` (publieke repo), tag `v<versie>`:
   (broncode + wheels voor Python 3.11-3.14 op x86_64 en aarch64)
 * Container-image `ghcr.io/jbogaert-labs/lokale-ai:v<versie>` (zonder root-helper/catalogus in een container)
 
-De rol pint een versie (spec-parameter `version`, bv. `0.9.0`), nooit `latest`.
+De rol pint een versie (spec-parameter `version`, bv. `0.9.1`), nooit `latest`.
 
 ## Spec-parameters (voorstel)
 
@@ -52,7 +52,7 @@ interface, de API of het auditlog.
 ## Installeren en bijwerken (zelfde commando)
 
 ```bash
-V=0.9.0
+V=0.9.1
 cd /tmp && curl -fsSLO https://github.com/jbogaert-labs/lokale-ai/releases/download/v$V/lokale-ai-bundle-$V.tar.gz \
   && curl -fsSLO https://github.com/jbogaert-labs/lokale-ai/releases/download/v$V/lokale-ai-bundle-$V.tar.gz.sha256 \
   && sha256sum -c lokale-ai-bundle-$V.tar.gz.sha256 && tar xzf lokale-ai-bundle-$V.tar.gz

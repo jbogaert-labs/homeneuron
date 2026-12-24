@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
 
 ### Fixed
 - Updates keep working when the repository on GitHub gets another name.
