@@ -54,6 +54,25 @@ const fmt = {
   ago(ts) { if (!ts) return '–'; const s = Math.max(0, Date.now() / 1000 - ts); return s < 90 ? t('just_now') : s < 5400 ? t('min_ago', { n: Math.round(s / 60) }) : s < 172800 ? t('h_ago', { n: Math.round(s / 3600) }) : t('d_ago', { n: Math.round(s / 86400) }); },
 };
 
+// A login is the cookie and this key, which the server gives together with it to a page that sends the header, also
+// without a key yet. The browser sends the cookie to every app on the machine, but the key stays in the storage of this
+// page. Read again each time: another tab may have a newer one.
+const KEY = 'lai.page';
+let lastKey = ''; // for a browser that blocks storage: until the page is loaded again
+const pageKey = () => store.get(KEY) ?? lastKey;
+const keepKey = (key) => { lastKey = key; store.set(KEY, key); };
+// After SSO the key is in the address. One that opens nothing is not kept.
+async function keyFromAddress() {
+  const key = /[?&]page=([0-9a-f]{64})$/.exec(location.hash)?.[1];
+  if (!key) return;
+  history.replaceState(null, '', '#/');
+  const old = pageKey(); keepKey(key);
+  const s = await api('/api/auth/status', { quiet: true });
+  if (!s.user && !s.mfa_pending) keepKey(old);
+}
+// Logged in on another tab: this one follows.
+window.addEventListener('storage', (e) => { if (e.key === KEY && state.authStatus && !state.user) start().catch(() => {}); });
+
 export class ApiError extends Error { constructor(status, detail) { super(detail); this.status = status; this.detail = detail; } }
 // The same request twice at the same time (a double click, a slow server that is asked again) is sent once.
 const busy = new Map();
@@ -70,13 +89,14 @@ function api(path, opts = {}) {
   return p;
 }
 async function send(path, opts, read) {
-  const init = { method: opts.method || (opts.body !== undefined || opts.form ? 'POST' : 'GET'), headers: { 'X-LAI': '1' }, credentials: 'same-origin' };
+  const init = { method: opts.method || (opts.body !== undefined || opts.form ? 'POST' : 'GET'), headers: { 'X-LAI': '1', 'X-LAI-Page': pageKey() || 'none' }, credentials: 'same-origin' };
   if (opts.form) init.body = opts.form;
   else if (opts.body !== undefined) { init.body = JSON.stringify(opts.body); init.headers['Content-Type'] = 'application/json'; }
   if (read) init.signal = AbortSignal.timeout?.(GET_TIMEOUT); // a change may take long (loading a model), an answer to read may not
   let res, data = null;
   try {
     res = await fetch(path, init);
+    if (res.headers.has('X-LAI-Page')) keepKey(res.headers.get('X-LAI-Page'));
     data = await res.json().catch((e) => { if (e.name === 'TimeoutError') throw e; return null; }); // not JSON: null
   } catch (e) { throw new ApiError(0, e.name === 'TimeoutError' ? 'timeout' : 'network'); }
   if (!res.ok) {
@@ -89,6 +109,17 @@ async function send(path, opts, read) {
     throw new ApiError(res.status, detail);
   }
   return data;
+}
+
+// Save a file. Not with a plain link: that would go without the key.
+async function download(path) {
+  const res = await fetch(path, { headers: { 'X-LAI-Page': pageKey() } }).catch(() => { throw new ApiError(0, 'network'); });
+  if (!res.ok) throw new ApiError(res.status, (await res.json().catch(() => null))?.detail || `http_error:${res.status}`);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || '';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
 let toastTimer;
@@ -757,9 +788,10 @@ async function crashPage(route) {
     const newIssue = d.issue_repo ? `https://github.com/${d.issue_repo}/issues/new?labels=bug&body=${encodeURIComponent(`**What happened**\n\n\n**Environment**\n\nHomeNeuron ${env.version} · Python ${env.python} · ${env.platform} (${env.machine})`)}` : '';
     box.innerHTML = `<div class="card"><h2>${esc(t('crash_title'))}</h2><p class="muted">${esc(t('crash_text'))}</p>
       <form class="row" id="cs"><label class="row"><input type="checkbox" name="e" ${d.settings.enabled ? 'checked' : ''}> ${esc(t('crash_enable'))}</label><label class="row"><input type="checkbox" name="c" ${d.settings.client_errors ? 'checked' : ''}> ${esc(t('crash_client'))}</label><button>${esc(t('save'))}</button></form>
-      <p class="row"><a class="btn" href="/api/crash/export?fmt=json" download>${esc(t('crash_export_json'))}</a><a class="btn" href="/api/crash/export?fmt=txt" download>${esc(t('crash_export_txt'))}</a><button class="danger" id="clr" ${d.crashes.length ? '' : 'disabled'}>${esc(t('crash_clear'))}</button><span class="spacer"></span>${newIssue ? `<a class="btn" href="${esc(newIssue)}" target="_blank" rel="noopener">🐞 ${esc(t('crash_report_new'))}</a>` : ''}</p>
+      <p class="row"><button data-dl="json">${esc(t('crash_export_json'))}</button><button data-dl="txt">${esc(t('crash_export_txt'))}</button><button class="danger" id="clr" ${d.crashes.length ? '' : 'disabled'}>${esc(t('crash_clear'))}</button><span class="spacer"></span>${newIssue ? `<a class="btn" href="${esc(newIssue)}" target="_blank" rel="noopener">🐞 ${esc(t('crash_report_new'))}</a>` : ''}</p>
       <p class="muted small">${esc(t('environment'))}: HomeNeuron ${esc(env.version)} · Python ${esc(env.python)} · ${esc(env.platform)} (${esc(env.machine)})</p></div>
       <div class="card">${d.crashes.length ? `<p class="muted small">${esc(t('crash_report_hint'))}</p><table><tr><th>${esc(t('crash_last'))}</th><th>${esc(t('crash_source'))}</th><th>${esc(t('crash_details'))}</th><th class="num">${esc(t('crash_count'))}</th><th></th></tr>${d.crashes.map((c) => `<tr><td>${esc(fmt.time(c.last_ts))}<div class="muted small">v${esc(c.version)}</div></td><td class="mono">${esc(c.source)}</td><td><details><summary>${esc(c.message)}</summary><pre class="log">${esc(c.detail || '')}</pre></details></td><td class="num">${c.count}</td><td>${c.issue_url ? `<a class="btn" href="${esc(c.issue_url)}" target="_blank" rel="noopener">${esc(t('crash_report'))}</a>` : ''}</td></tr>`).join('')}</table>` : `<p class="muted">${esc(t('crash_none'))}</p>`}</div>`;
+    box.querySelectorAll('[data-dl]').forEach((b) => (b.onclick = () => download(`/api/crash/export?fmt=${b.dataset.dl}`).catch((err) => toast(errText(err)))));
     $('#cs', box).onsubmit = async (e) => { e.preventDefault(); try { await api('/api/crash/settings', { body: { enabled: e.target.e.checked, client_errors: e.target.c.checked } }); toast(t('saved')); } catch (err) { toast(errText(err)); } };
     $('#clr', box).onclick = async () => { const word = t('crash_clear').split(' ').pop().toLowerCase(); if (!(await confirmTyped(t('crash_clear_confirm'), word))) return; try { await api('/api/crash', { method: 'DELETE' }); draw(); } catch (err) { toast(errText(err)); } };
   };
@@ -846,6 +878,7 @@ const BOOT = { en: ['No connection to the server. Trying again…', 'Try again']
 async function boot() {
   try {
     await loadLang();
+    await keyFromAddress();
     await start();
   } catch (e) {
     const away = !(e instanceof ApiError) || isAway(e);

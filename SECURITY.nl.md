@@ -8,7 +8,8 @@ publieke issue. Je krijgt binnen een week antwoord.
 De code wordt geregeld met hulp van AI op beveiliging nagekeken. Geen enkele menselijke derde partij heeft dit project
 tot nu toe geauditeerd.
 
-Ontwerp: sessies staan op de server (HttpOnly-, SameSite=Lax-cookies), API-aanroepen die iets
+Ontwerp: sessies staan op de server (HttpOnly-, SameSite=Lax-cookies), de cookie van een aanmelding in de browser
+telt alleen samen met een sleutel die in de pagina blijft (niet voor andere apps op dezelfde machine), API-aanroepen die iets
 wijzigen vragen een eigen header (CSRF), wachtwoorden gebruiken scrypt, beheeracties vragen TOTP-MFA,
 de app stuurt zelf een strikte CSP en de andere security-headers mee (HSTS optioneel met
 `LAI_HSTS=1`), geen inline scripts, de dienst draait zonder rechten met systemd-sandboxing, sessies worden

@@ -252,7 +252,8 @@ def test_crash_reporter(admin):
 
     admin.app.router.routes.insert(0, APIRoute("/api/boom", boom, methods=["GET"]))  # before the static mount
 
-    with_errors = admin.__class__(admin.app, headers={"X-LAI": "1"}, raise_server_exceptions=False, cookies=admin.cookies)
+    with_errors = admin.__class__(admin.app, raise_server_exceptions=False, cookies=admin.cookies)
+    with_errors.headers["X-LAI-Page"] = admin.headers["X-LAI-Page"]
     r = with_errors.get("/api/boom")
     assert r.status_code == 500 and r.json()["detail"] == "internal_error" and r.json()["crash_id"]
     with_errors.get("/api/boom")

@@ -7,14 +7,14 @@ from fastapi.testclient import TestClient
 
 from lokaleai import auth
 from lokaleai.security import totp_now
-from tests.conftest import last_code, setup_admin
+from tests.conftest import Browser, last_code, setup_admin
 
 PW = "correct horse battery"
 
 
 def browser(client):
     """Another browser on the same app, with cookies of its own."""
-    return TestClient(client.app, headers={"X-LAI": "1"})
+    return Browser(client.app)
 
 
 def login(c, name="admin", password=PW):
@@ -63,9 +63,10 @@ def test_login_while_mfa_is_being_set_up(client, monkeypatch):
 
 
 def copy_of(c):
-    """A browser that holds a copy of this browser's session cookie."""
+    """A browser that holds a copy of this browser's session cookie and of the key of its page."""
     other = browser(c)
     other.cookies.set("lai_session", c.cookies.get("lai_session"))
+    other.headers["X-LAI-Page"] = c.headers["X-LAI-Page"]
     return other
 
 
@@ -88,6 +89,42 @@ def test_the_session_gets_a_new_token(admin):
     set_up_mfa(c, "another long password")
     assert c.get("/api/users").status_code == 200
     assert before.get("/api/users").status_code == 401
+
+
+def test_a_login_in_the_page_is_the_cookie_and_its_key(admin):
+    """A browser sends the cookies of an address to every port on it, so also to other apps on the same machine."""
+    c, second, new = browser(admin), browser(admin), "another long password"
+    login(second)  # has a key too, of another session
+
+    def cookie_is_not_enough():
+        elsewhere, key = TestClient(c.app, headers={"X-LAI": "1"}, cookies=c.cookies), c.headers["X-LAI-Page"]
+        code = {"code": totp_now(admin.totp_secret, time.time() + 30)}
+        for other in (None, "", "none", "é", second.headers["X-LAI-Page"], key[:-1], key + "0"):
+            h = {} if other is None else {"X-LAI-Page": other.encode()}
+            assert elsewhere.get("/api/users", headers=h).json()["detail"] == "login_required"
+            assert elsewhere.post("/api/auth/mfa", json=code, headers=h).json()["detail"] == "login_required"
+            status = elsewhere.get("/api/auth/status", headers=h).json()
+            assert status["user"] is None and status["mfa_pending"] is False
+        return True
+
+    login(c)
+    assert cookie_is_not_enough()
+    assert c.post("/api/auth/mfa", json={"code": totp_now(admin.totp_secret)}).status_code == 200
+    assert c.get("/api/users").status_code == 200 and cookie_is_not_enough()
+    assert c.post("/api/auth/password", json={"current": PW, "new": new}).status_code == 200
+    assert c.get("/api/users").status_code == 200 and cookie_is_not_enough()
+    set_up_mfa(c, new)
+    assert c.get("/api/users").status_code == 200 and cookie_is_not_enough()
+    assert not any("X-LAI-Page" in c.get(path).headers for path in ("/", "/api/auth/status", "/api/users"))
+
+
+def test_a_script_needs_only_the_cookie(admin):
+    """So does a page that was opened before an update: it does not say that it keeps a key."""
+    c = TestClient(admin.app, headers={"X-LAI": "1"})
+    assert "X-LAI-Page" not in login(c).headers
+    r = c.post("/api/auth/mfa", json={"code": totp_now(admin.totp_secret)})
+    assert r.status_code == 200 and "X-LAI-Page" not in r.headers
+    assert c.get("/api/users").status_code == 200
 
 
 def test_a_new_token_does_not_extend_the_session(admin):

@@ -6,6 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from fastapi.testclient import TestClient
 
 from lokaleai import auth
 from lokaleai.security import totp_now
@@ -51,9 +52,11 @@ def start(c, url="/api/auth/oidc/start"):
 
 
 def finish(c, state):
-    """Where the browser ends up after the provider."""
+    """Where the browser ends up after the provider. After a login the key for the page is in that address."""
     r = c.get("/api/auth/oidc/callback", params={"code": "x", "state": state}, follow_redirects=False)
-    return r.headers["location"]
+    place, _, key = r.headers["location"].partition("?page=")
+    assert key == r.headers.get("X-LAI-Page", "")
+    return place
 
 
 def sso(c):
@@ -92,6 +95,14 @@ def test_sso_login_while_all_sessions_are_ended(provider, client, monkeypatch, p
         assert client.post(f"/api/auth/{path}", json={"current": PW, "new": PW + "2"}).status_code == 200
     assert other.get("/api/plugins").status_code == 401
     assert "oidc_not_linked" in sso(other)
+
+
+def test_sso_login_always_needs_the_key(provider, client):
+    """Any page can open the address where it starts, so here the cookie alone is never enough."""
+    setup_admin(client)
+    finish(client, start_link(client))
+    c = TestClient(client.app, headers={"X-LAI": "1"})
+    assert sso(c) == "/#/" and c.get("/api/plugins").status_code == 401
 
 
 def test_link_is_finished_by_the_session_that_started_it(provider, client):

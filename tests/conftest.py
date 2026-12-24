@@ -78,10 +78,23 @@ def settings(tmp_path, fake_ollama, monkeypatch):
     return s
 
 
+class Browser(TestClient):
+    """A browser with the app in it. It keeps the cookies, and the key that the page gets with a new session."""
+
+    def __init__(self, app, **options):
+        super().__init__(app, headers={"X-LAI": "1", "X-LAI-Page": "none"}, **options)
+
+    def request(self, *args, **kwargs):
+        r = super().request(*args, **kwargs)
+        if "X-LAI-Page" in r.headers:
+            self.headers["X-LAI-Page"] = r.headers["X-LAI-Page"]
+        return r
+
+
 @pytest.fixture
 def client(settings):
     app = create_app(settings, start_background=False)
-    with TestClient(app, headers={"X-LAI": "1"}) as c:
+    with Browser(app) as c:
         c.ctx = app.state.ctx
         yield c
 

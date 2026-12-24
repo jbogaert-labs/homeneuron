@@ -146,7 +146,7 @@ def test_oidc_link_and_login(client, settings, monkeypatch):
     r = client.get("/api/auth/oidc/start", follow_redirects=False)
     state = r.headers["location"].split("state=")[1].split("&")[0]
     r = client.get(f"/api/auth/oidc/callback?code=x&state={state}", follow_redirects=False)
-    assert r.headers["location"] == "/#/"
+    assert r.headers["location"] == "/#/?page=" + r.headers["X-LAI-Page"]
     assert client.get("/api/plugins").status_code == 200
     client.post("/api/auth/logout")
     sub["v"] = "someone-else"

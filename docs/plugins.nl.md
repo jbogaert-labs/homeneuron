@@ -47,7 +47,8 @@ export default {
 ```
 
 `c` biedt `api`, `t` (teksten van de plugin, valt terug op de algemene teksten), `esc`, `fmt`, `chart`,
-`rangePicker`, `every` (timers die bij navigeren stoppen), `confirmTyped`, `toast` en `isAdmin`.
+`rangePicker`, `every` (timers die bij navigeren stoppen), `confirmTyped`, `toast` en `isAdmin`. Haal gegevens op met
+`c.api`: een adres van de API dat de browser zelf opent, zoals een link of een afbeelding, komt binnen zonder aanmelding.
 
 Soorten instellingen: `text`, `textarea`, `number`, `bool` en `json`. Een `json`-instelling kan haar `shape` noemen; andere
 waarden worden dan geweigerd bij het opslaan: `map` (`{"tekst": "tekst"}`), `strings` (`["tekst"]`), `objects` (`[{...}]`)

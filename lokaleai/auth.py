@@ -20,13 +20,17 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from .context import (
+    PAGE_HEADER,
+    PAGE_SESSION,
     Context,
     User,
     client_ip,
     ctx,
     current_user,
     optional_user,
+    page_key,
     require_admin,
+    server_key,
     session_cookie,
     session_cookie_name,
 )
@@ -132,18 +136,8 @@ def _count(now: float, keys: list[str]) -> None:
 # A browser that logged in to an account before carries a signed "known device" cookie. Its attempts have their
 # own limit, so someone else's wrong passwords (from anywhere, or behind the same proxy address) cannot lock the
 # owner out. The cookie gives no access by itself: it only selects which counter is used.
-def _server_key(c: Context) -> str:
-    """Key for signed cookies: random, per installation, kept in the database."""
-    with _SETUP_LOCK:
-        key = c.db.get_setting("cookie_key")
-        if not key:
-            key = secrets.token_urlsafe(32)
-            c.db.set_setting("cookie_key", key)
-        return key
-
-
 def _device_mac(c: Context, user_id: int, nonce: str) -> str:
-    return hmac.new(_server_key(c).encode(), f"device|{user_id}|{nonce}".encode(), hashlib.sha256).hexdigest()
+    return hmac.new(server_key(c).encode(), f"device|{user_id}|{nonce}".encode(), hashlib.sha256).hexdigest()
 
 
 def _known_device(c: Context, request: Request, user_id: int) -> str | None:
@@ -241,12 +235,25 @@ def ensure_setup_token(c: Context) -> str | None:
     return token
 
 
+def _keeps_key(request: Request) -> bool:
+    return PAGE_HEADER in request.headers
+
+
+def _new_token(page: bool) -> str:
+    return (PAGE_SESSION if page else "") + secrets.token_urlsafe(32)
+
+
 def _new_session(
-    c: Context, response: Response, user_id: int, still: tuple[str, str] | None = None, mfa_done: bool = False
+    c: Context,
+    response: Response,
+    user_id: int,
+    page: bool,
+    still: tuple[str, str] | None = None,
+    mfa_done: bool = False,
 ) -> bool:
     """Start a session. Only while the account exists and, with still=(column, value), has the value that was checked.
     Whether it needs a code follows from the account at this moment, unless the second factor is done already."""
-    token = secrets.token_urlsafe(32)
+    token = _new_token(page)
     expires = time.time() + c.settings.session_hours * 3600
     column, value = still or ("id", user_id)
     made = c.db.execute(
@@ -263,7 +270,7 @@ def _new_session(
 def _renew_session(c: Context, request: Request, response: Response, mfa_done: bool = False) -> bool:
     """Give this browser's session a new token: whoever has the old one can no longer use it. The session does not last
     longer than before, and one that has ended in the meantime stays ended (False)."""
-    token = secrets.token_urlsafe(32)
+    token = _new_token(_keeps_key(request))
     renewed = c.db.execute(
         "UPDATE sessions SET token=?, mfa_ok=(mfa_ok OR ?) WHERE token=?",
         (token_hash(token), int(mfa_done), _session_hash(request)),
@@ -284,6 +291,8 @@ def _set_session_cookie(c: Context, response: Response, token: str) -> None:
         secure=c.settings.secure_cookies,
         path="/",
     )
+    if token.startswith(PAGE_SESSION):
+        response.headers[PAGE_HEADER] = page_key(c, token)
 
 
 def _session_hash(request: Request) -> str:
@@ -357,7 +366,7 @@ def setup(body: SetupIn, request: Request, response: Response, c: Context = Depe
         )
         c.db.audit(username, "setup_admin", {"ip": client_ip(request)})
         ensure_setup_token(c)  # removes the token
-    _new_session(c, response, cur.lastrowid)
+    _new_session(c, response, cur.lastrowid, page=_keeps_key(request))
     return {"ok": True}
 
 
@@ -387,7 +396,7 @@ def login(body: LoginIn, request: Request, response: Response, c: Context = Depe
             new = hash_password(body.password)
             if c.db.execute("UPDATE users SET pw_hash=? WHERE id=? AND pw_hash=?", (new, row["id"], pw_hash)).rowcount:
                 pw_hash = new
-    if not _new_session(c, response, row["id"], still=("pw_hash", pw_hash)):
+    if not _new_session(c, response, row["id"], page=_keeps_key(request), still=("pw_hash", pw_hash)):
         c.db.audit(username[:64], "login_failed", {"ip": ip})  # the account changed in the meantime
         raise HTTPException(401, "invalid_credentials")
     attempt.undo()
@@ -584,7 +593,7 @@ def _pending_seal(c: Context, state: str, verifier: str, link: str | None) -> st
     """The SSO login in progress lives in a sealed cookie, not in server memory: nothing to fill up or push out.
     link: the session (hash) that wants to link its account, or None to log in."""
     data = {"s": state, "v": verifier, "u": link, "t": int(time.time())}
-    return seal(json.dumps(data), "oidc|" + _server_key(c))
+    return seal(json.dumps(data), "oidc|" + server_key(c))
 
 
 def _pending_open(c: Context, request: Request, state: str) -> dict | None:
@@ -592,7 +601,7 @@ def _pending_open(c: Context, request: Request, state: str) -> dict | None:
         raw = request.cookies.get(OIDC_COOKIE) or ""
         if not raw.isascii() or not raw.startswith("enc1:"):
             return None
-        data = json.loads(unseal(raw, "oidc|" + _server_key(c)))
+        data = json.loads(unseal(raw, "oidc|" + server_key(c)))
         fresh = 0 <= time.time() - data["t"] <= OIDC_MAX_AGE
         return data if fresh and state and same_text(data["s"], state) else None
     except (ValueError, TypeError, KeyError):
@@ -742,8 +751,10 @@ async def oidc_callback(request: Request, code: str = "", state: str = "", error
     resp = RedirectResponse("/#/")
     # SSO counts as one factor: an account with MFA still enters its code, unless the operator chose to trust
     # the identity provider's own MFA (LAI_OIDC_TRUST_MFA=1).
-    if not _new_session(c, resp, row["id"], still=("oidc_sub", str(sub)), mfa_done=c.settings.oidc_trust_mfa):
+    if not _new_session(c, resp, row["id"], page=True, still=("oidc_sub", str(sub)), mfa_done=c.settings.oidc_trust_mfa):
         return _login_error("oidc_not_linked")
+    # A page cannot read the headers of a redirect. What comes after the # is not sent to any server.
+    resp.headers["location"] += "?" + urlencode({"page": resp.headers[PAGE_HEADER]})
     resp.delete_cookie(OIDC_COOKIE, path="/api/auth/oidc")
     c.db.audit(row["username"], "login_oidc", {"ip": client_ip(request)})
     return resp

@@ -31,7 +31,7 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   await p.click('#step button.primary');
   await p.waitForSelector('#ov .card');
   await p.evaluate(async (ollama) => {
-    const h = { 'X-LAI': '1', 'Content-Type': 'application/json' };
+    const h = { 'X-LAI': '1', 'X-LAI-Page': localStorage.getItem('lai.page'), 'Content-Type': 'application/json' };
     const post = (u, b) => fetch(u, { method: 'POST', headers: h, body: JSON.stringify(b) });
     await post('/api/plugins/gpu/config', { slots: [{ name: 'Reports', start: 0, end: 15 }, { name: 'Upscaling', start: 20, end: 35 }, { name: 'Pentest', start: 45, end: 60 }] });
     await post('/api/plugins/services/config', { services: [{ name: 'Ollama', url: ollama + '/api/version' }, { name: 'Upscaler', url: 'http://127.0.0.1:9/' }] });
@@ -122,8 +122,12 @@ const totp = (s) => execFileSync(PY, ['-c', 'import sys;from lokaleai.security i
   await p.click('#pull .primary');
   await p.waitForTimeout(1500);
   if (await p.isDisabled('#pull .primary')) errs.push('download button stays off');
+  // The crash log is saved as a file.
+  await p.goto(BASE + '/#/admin/crash');
+  const [file] = await Promise.all([p.waitForEvent('download'), p.click('[data-dl=txt]')]);
+  if (!file.suggestedFilename().endsWith('.txt')) errs.push('crash log not saved as a file');
   // The Load list has names, "always" is a word, also when the model library is off.
-  const enabled = (on) => p.evaluate((x) => fetch('/api/plugins/models/enabled', { method: 'POST', headers: { 'X-LAI': '1', 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: x }) }), on);
+  const enabled = (on) => p.evaluate((x) => fetch('/api/plugins/models/enabled', { method: 'POST', headers: { 'X-LAI': '1', 'X-LAI-Page': localStorage.getItem('lai.page'), 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: x }) }), on);
   await enabled(false);
   await p.goto(BASE + '/#/p/ollama');
   await p.waitForSelector('#load select[name=m]');
