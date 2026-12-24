@@ -26,7 +26,7 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
 It downloads the latest release, checks the checksum and runs the installer (options such as
-`--port 8095` or `--version 0.8.0` go after `sudo bash -s --`). On a minimal Debian: `apt install curl` first; as
+`--port 8095` or `--version 0.9.0` go after `sudo bash -s --`). On a minimal Debian: `apt install curl` first; as
 root, leave out `sudo`.
 
 ### Offline bundle
@@ -59,7 +59,7 @@ Managed by ClusterForge: see [docs/clusterforge.md](clusterforge.md) ([Nederland
 
 ```bash
 docker run -d --name lokale-ai --restart unless-stopped --network host -v lokale-ai:/data \
-  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.8.0
+  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.9.0
 ```
 
 Or use [`docker-compose.yml`](https://github.com/jbogaert-labs/lokale-ai/blob/main/docker-compose.yml). For the GPU
@@ -210,7 +210,7 @@ on the network can claim the admin account first.
 | `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies whose `X-Forwarded-For` is trusted. Set it to your proxy's address, or every user shares the proxy's address for the login limits. `*` and very wide networks are ignored |
 | `LAI_SECRET_KEY` | made by the installer | Seals the MFA seeds in the database; keep it with the settings. Empty: a key file `secret.key` in the data directory. To change it: put the old value in `LAI_SECRET_KEY_OLD`, restart once, remove that line |
 | `LAI_OIDC_TRUST_MFA` | `0` | `1` = an SSO login skips this app's own MFA (only if the identity provider enforces MFA) |
-| `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | empty / `SSO` | Optional SSO |
+| `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | empty / `SSO` | Optional SSO. With another issuer, everyone links their account again |
 | `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Release source; `off` = no update check |
 | `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Where "Report on GitHub" opens an issue |
 | `LAI_MANAGED_BY` | empty (`docker` in the image) | `clusterforge` / `docker`: no self-update |

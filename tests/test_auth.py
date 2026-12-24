@@ -73,6 +73,18 @@ def test_viewer_cannot_admin(admin):
     assert c.get("/api/users").status_code == 403
 
 
+def test_checks_look_at_the_path_only(admin):
+    """The Host header does not count, also with the oldest version of Starlette that is allowed."""
+    c = admin
+    c.post("/api/users", json={"username": "kijk", "password": "kijker-wachtwoord", "role": "viewer"})
+    c.post("/api/auth/logout")
+    c.post("/api/auth/login", json={"username": "kijk", "password": "kijker-wachtwoord"})
+    r = c.get("/api/plugins", headers={"Host": "testserver/api/auth/password?"})
+    assert r.status_code == 403 and r.json()["detail"] == "password_change_required"
+    r = c.post("/api/auth/logout", headers={"Host": "testserver/?", "X-LAI": ""})
+    assert r.status_code == 403 and r.json()["detail"] == "csrf"
+
+
 def test_oidc_disabled_by_default(client):
     assert client.get("/api/auth/oidc/start", follow_redirects=False).status_code == 404
 
@@ -134,7 +146,7 @@ def test_oidc_link_and_login(client, settings, monkeypatch):
     r = client.get("/api/auth/oidc/start", follow_redirects=False)
     state = r.headers["location"].split("state=")[1].split("&")[0]
     r = client.get(f"/api/auth/oidc/callback?code=x&state={state}", follow_redirects=False)
-    assert r.headers["location"] == "/#/"
+    assert r.headers["location"] == "/#/?page=" + r.headers["X-LAI-Page"]
     assert client.get("/api/plugins").status_code == 200
     client.post("/api/auth/logout")
     sub["v"] = "someone-else"

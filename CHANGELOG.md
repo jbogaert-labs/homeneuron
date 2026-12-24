@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 ### Added
 - `lokale-ai backup` puts the database, settings, keys, plugins and service settings in one file. The installer runs it every day (`LAI_BACKUP_DIR`).
@@ -10,17 +10,28 @@
 - Only one app can use a data directory at a time, and an older version refuses a database that a newer one has changed. In Docker a copy of the database is kept before a new version changes it.
 - `/healthz` notices a database that is gone, replaced or not readable.
 - Open WebUI, when newly installed from the Plugins page, listens on this machine only. The guide explains how to open it from another computer. Existing installations keep their setting.
+- Setting up two-factor authentication, or a new authenticator, logs out your other browsers, like a new password does.
+- The session gets a new key after the two-factor code and after a new password.
+- A login in the browser is now a cookie together with a key that stays in the page. A session from before the update keeps working until it ends (after 12 hours by default) or until you choose Account > Log out everywhere. Whoever uses http and https, or two ports, at the same time logs in on each, and the last login counts. For a script that logs in through the API the cookie is enough, as before.
+- Linking your account to SSO is finished in the same session that started it. After a change of SSO provider (`LAI_OIDC_ISSUER`) everyone links their account again.
+- A browser where you logged in before has its own limit for two-factor codes, as it already had for passwords. With a new password or authenticator, also after a reset by an administrator, only browsers that log in again have one.
+- The metering proxy does not pass on cookies, and requests to other services do not keep them.
+- The first-run page always asks for the setup token, also when the accounts were removed from the database while the app runs.
 
 ### Fixed
 - Usage: no requests are counted twice when the app stops while it reads the log, and the hour when summer time ends is counted correctly.
-- Cleaning up a lot of old data no longer holds up the app, and the space is given back. The crash log keeps at most 500 different errors.
+- Cleaning up a lot of old data no longer holds up the app, and the space is given back. The crash log keeps at most 500 different errors, of which at most 100 from browsers.
 - An update that needs more than 30 seconds for a large database is no longer taken for a failure.
 - Plugins: without Docker, or without its Compose plugin, an installation says what is missing instead of showing a system error.
 - In a container, the hint for an Ollama that is not reachable no longer asks to open Ollama to the whole network when that is not needed.
 - The one-line install also works when `/tmp` is mounted `noexec`, and the installer looks for Ollama at the address in `LAI_OLLAMA_URL`.
+- A `LAI_PROXY_KEY` with accents or other letters outside ASCII works.
 - The update log no longer shows colour codes.
 - Before two-factor authentication is set up, Running models no longer says that there are no models, and the crash log page no longer keeps loading. Opening an admin page as a viewer goes to the overview.
 - Services: an app that got a name later is listed once under "Used by". The audit log says that an installation started, not that it succeeded. Download sizes follow the language of the interface.
+
+### Security
+- Hardening of logins, sessions, two-factor authentication and single sign-on. Updating is recommended.
 
 ## 0.8.0
 

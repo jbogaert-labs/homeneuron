@@ -20,7 +20,6 @@ import sys
 import time
 from pathlib import Path
 
-import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -33,7 +32,7 @@ from . import __version__, appearance, backup, crash, updates
 from .auth import USERNAME_PATTERN, bootstrap_admin, ensure_setup_token, find_user, seal_seeds, users_router
 from .auth import router as auth_router
 from .config import OFFICIAL_REPO, Settings
-from .context import Context, User, ctx, current_user, require_admin, setting_lock
+from .context import Context, User, ctx, current_user, require_admin, setting_lock, web_client
 from .db import DB, DatabaseTooNew, is_disk_full
 from .plugins import PLUGIN_ID, PluginRegistry, fits, install_zip
 from .plugins.usage import build_proxy
@@ -143,7 +142,7 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
             c.db.close()
 
     app = FastAPI(title="HomeNeuron", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    c = Context(settings=settings, db=DB(settings.db_path, owner=True, copy_first=not INSTALLED), http=httpx.AsyncClient())
+    c = Context(settings=settings, db=DB(settings.db_path, owner=True, copy_first=not INSTALLED), http=web_client())
     c.plugins = PluginRegistry(c)
     app.state.ctx = c
     bootstrap_admin(c)
@@ -213,20 +212,17 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        path = request.scope["path"]  # the path itself, whatever the Host header says
         # CSRF: state-changing API calls must carry our custom header (not settable cross-site without CORS).
-        if (
-            request.method not in {"GET", "HEAD", "OPTIONS"}
-            and request.url.path.startswith("/api/")
-            and request.headers.get("x-lai") != "1"
-        ):
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and path.startswith("/api/") and request.headers.get("x-lai") != "1":
             return JSONResponse({"detail": "csrf"}, status_code=403)
-        if request.method == "POST" and request.url.path.startswith(tuple(p for p, _ in UPLOADS)):
+        if request.method == "POST" and path.startswith(tuple(p for p, _ in UPLOADS)):
             try:  # before the file is taken in; the route itself checks it again
                 await asyncio.to_thread(require_admin, request)
             except HTTPException as exc:
                 return JSONResponse({"detail": exc.detail}, exc.status_code, headers={"Connection": "close"})
         resp: Response = await call_next(request)
-        for name, value in headers(request.url.path).items():
+        for name, value in headers(path).items():
             resp.headers.setdefault(name, value)
         return resp
 

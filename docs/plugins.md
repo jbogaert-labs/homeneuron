@@ -47,7 +47,8 @@ export default {
 ```
 
 `c` offers `api`, `t` (plugin strings, falls back to the shell), `esc`, `fmt`, `chart`, `rangePicker`,
-`every` (timers cleared on navigation), `confirmTyped`, `toast` and `isAdmin`.
+`every` (timers cleared on navigation), `confirmTyped`, `toast` and `isAdmin`. Fetch data with `c.api`: an address of the
+API that the browser opens by itself, such as a link or a picture, comes in without a login.
 
 Types of a setting: `text`, `textarea`, `number`, `bool` and `json`. A `json` setting can name its `shape`; other values are
 then refused when saved: `map` (`{"text": "text"}`), `strings` (`["text"]`), `objects` (`[{...}]`) or `named` (`objects`

@@ -193,6 +193,17 @@ def test_crash_log_groups_and_has_a_limit(admin, monkeypatch):
     assert [r["message"][-1] for r in c.db.all("SELECT message FROM crashes ORDER BY id")] == list("fghij")
 
 
+def test_errors_of_the_app_stay_next_to_those_of_browsers(admin, monkeypatch):
+    """Everyone who is logged in can report errors of the browser."""
+    c = admin.ctx
+    monkeypatch.setattr(dbmod, "MAX_CRASHES", 5)
+    monkeypatch.setattr(dbmod, "MAX_BROWSER_CRASHES", 2, raising=False)
+    for source, words in (("api:GET /x", "abc"), ("browser:x", "defghij")):
+        for word in words:
+            crash.record(c, source, f"error {word}")
+    assert [r["message"][-1] for r in c.db.all("SELECT message FROM crashes ORDER BY id")] == list("abcij")
+
+
 # ----------------------------------------------------------------- at the same moment --
 def test_log_lines_and_position_are_stored_together(admin):
     c = admin.ctx

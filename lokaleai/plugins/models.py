@@ -225,7 +225,6 @@ class ModelsPlugin(Plugin):
                 "completed": 0,
                 "total": 0,
                 "started": time.time(),
-                "by": user.username,
             }
             try:
                 fits = None

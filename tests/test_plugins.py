@@ -252,7 +252,8 @@ def test_crash_reporter(admin):
 
     admin.app.router.routes.insert(0, APIRoute("/api/boom", boom, methods=["GET"]))  # before the static mount
 
-    with_errors = admin.__class__(admin.app, headers={"X-LAI": "1"}, raise_server_exceptions=False, cookies=admin.cookies)
+    with_errors = admin.__class__(admin.app, raise_server_exceptions=False, cookies=admin.cookies)
+    with_errors.headers["X-LAI-Page"] = admin.headers["X-LAI-Page"]
     r = with_errors.get("/api/boom")
     assert r.status_code == 500 and r.json()["detail"] == "internal_error" and r.json()["crash_id"]
     with_errors.get("/api/boom")
@@ -512,3 +513,11 @@ def test_client_named_later_is_listed_once(admin):
         )
     rows = {x["name"]: x for x in admin.get("/api/p/services/status").json()["services"]}
     assert rows["Ollama"]["used_by"].count("Media") == 1
+
+
+def test_downloads_do_not_name_the_user(admin):
+    """Who started one is in the audit log, for administrators."""
+    assert admin.post("/api/p/models/pull", json={"model": "tiny:1b", "force": True}).status_code == 200
+    pulls = admin.get("/api/p/models/pulls").json()
+    assert list(pulls) == ["tiny:1b"] and "admin" not in str(pulls)
+    assert any(r["action"] == "model_pull" and r["username"] == "admin" for r in admin.get("/api/audit").json())

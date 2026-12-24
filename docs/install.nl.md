@@ -27,7 +27,7 @@ curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
 ```
 
 Dat haalt de nieuwste release op, controleert de checksum en start de installer (opties zoals
-`--port 8095` of `--version 0.8.0` komen na `sudo bash -s --`). Op een kale Debian: eerst
+`--port 8095` of `--version 0.9.0` komen na `sudo bash -s --`). Op een kale Debian: eerst
 `apt install curl`; als root laat je `sudo` weg.
 
 ### Offline bundel
@@ -61,7 +61,7 @@ Beheerd door ClusterForge: zie [docs/clusterforge.nl.md](clusterforge.nl.md).
 
 ```bash
 docker run -d --name lokale-ai --restart unless-stopped --network host -v lokale-ai:/data \
-  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.8.0
+  -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.9.0
 ```
 
 Of gebruik [`docker-compose.yml`](https://github.com/jbogaert-labs/lokale-ai/blob/main/docker-compose.yml). Voor de
@@ -215,7 +215,7 @@ netwerk eerst het beheerdersaccount kan claimen.
 | `LAI_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Reverse proxies waarvan `X-Forwarded-For` vertrouwd wordt. Zet hier het adres van je proxy, anders delen alle gebruikers zijn adres voor de aanmeldlimieten. `*` en heel brede netwerken worden genegeerd |
 | `LAI_SECRET_KEY` | gemaakt door de installer | Verzegelt de MFA-sleutels in de database; bewaar hem samen met de instellingen. Leeg: een sleutelbestand `secret.key` in de datamap. Wijzigen: zet de oude waarde in `LAI_SECRET_KEY_OLD`, herstart één keer, haal die regel weg |
 | `LAI_OIDC_TRUST_MFA` | `0` | `1` = een SSO-login slaat de eigen MFA van de app over (alleen als de identiteitsprovider MFA afdwingt) |
-| `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | leeg / `SSO` | Optionele SSO |
+| `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | leeg / `SSO` | Optionele SSO. Met een andere issuer koppelt iedereen zijn account opnieuw |
 | `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Bron van de releases; `off` = geen updatecontrole |
 | `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Waar "Melden op GitHub" een issue opent |
 | `LAI_MANAGED_BY` | leeg (`docker` in de image) | `clusterforge` / `docker`: geen zelfupdate |
