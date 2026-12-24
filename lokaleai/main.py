@@ -212,20 +212,17 @@ def create_app(settings: Settings | None = None, start_background: bool = True) 
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        path = request.scope["path"]  # the path itself, whatever the Host header says
         # CSRF: state-changing API calls must carry our custom header (not settable cross-site without CORS).
-        if (
-            request.method not in {"GET", "HEAD", "OPTIONS"}
-            and request.url.path.startswith("/api/")
-            and request.headers.get("x-lai") != "1"
-        ):
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and path.startswith("/api/") and request.headers.get("x-lai") != "1":
             return JSONResponse({"detail": "csrf"}, status_code=403)
-        if request.method == "POST" and request.url.path.startswith(tuple(p for p, _ in UPLOADS)):
+        if request.method == "POST" and path.startswith(tuple(p for p, _ in UPLOADS)):
             try:  # before the file is taken in; the route itself checks it again
                 await asyncio.to_thread(require_admin, request)
             except HTTPException as exc:
                 return JSONResponse({"detail": exc.detail}, exc.status_code, headers={"Connection": "close"})
         resp: Response = await call_next(request)
-        for name, value in headers(request.url.path).items():
+        for name, value in headers(path).items():
             resp.headers.setdefault(name, value)
         return resp
 

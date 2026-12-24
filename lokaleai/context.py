@@ -122,7 +122,8 @@ def current_user(request: Request) -> User:
     if user.totp_enabled and not user.mfa_ok:
         raise HTTPException(401, "mfa_required")
     # A password set by the installer or by another admin must be replaced before anything else.
-    if user.must_change_pw and request.url.path not in PW_CHANGE_PATHS:
+    # This looks at the path itself, whatever the Host header says.
+    if user.must_change_pw and request.scope["path"] not in PW_CHANGE_PATHS:
         raise HTTPException(403, "password_change_required")
     return user
 
