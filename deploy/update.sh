@@ -65,6 +65,10 @@ d=json.load(sys.stdin)
 a=[x["browser_download_url"] for x in d.get("assets",[]) if x["name"].endswith(".tar.gz") and "bundle" in x["name"]]
 print(d.get("tag_name",""), a[0] if a else "")')
 [[ -n "$url" ]] || { log "No bundle asset in the latest release."; exit 1; }
+# When the repository is renamed, GitHub redirects the old name and answers with addresses under the new one.
+if [[ "${REPO,,}" == "jbogaert-labs/lokale-ai" && "$url" == "https://github.com/jbogaert-labs/homeneuron/releases/download/"* ]]; then
+  REPO="jbogaert-labs/homeneuron"
+fi
 [[ "$url" == "https://github.com/$REPO/releases/download/"* ]] || { log "Bundle URL is not a release of $REPO."; exit 1; }
 # Never go back to an older version through the self-update (that is what --rollback is for).
 newest="$(printf '%s\n%s\n' "${FROM:-0}" "${TO#v}" | sort -V | tail -1)"
