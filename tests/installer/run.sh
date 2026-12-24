@@ -219,6 +219,32 @@ up 8095 98.0.0
 [[ "$(stat -c %U /var/lib/lokale-ai/lokaleai.db)" == lokaleai ]] || fail "wrong owner"
 [[ -f /var/lib/lokale-ai-services/example/.env && -f /var/lib/lokale-ai/plugins/demo/manifest.json ]] || fail "not everything restored"
 
+step "The update accepts the new name of the renamed repository, and no other"
+mkdir "$W/github"
+cat > "$W/github/curl" <<'FAKE'
+#!/bin/bash
+# GitHub: the newest release, with its files under $ASSETS. The files themselves do not match their checksum.
+out="" url=""
+while (($#)); do case "$1" in -o) out="$2"; shift ;; https://*) url="$1" ;; esac; shift; done
+if [[ $url == https://api.github.com/* ]]; then
+  printf '{"tag_name":"v99.0.0","assets":[{"name":"lokale-ai-bundle-99.0.0.tar.gz","browser_download_url":"https://github.com/%s/releases/download/v99.0.0/lokale-ai-bundle-99.0.0.tar.gz"}]}' "$ASSETS"
+else
+  echo "$url" > "$out"
+fi
+FAKE
+chmod +x "$W/github/curl"
+asks() {  # repository in the settings, repository in the answer, what the log should say
+  refused env PATH="$W/github:$PATH" ASSETS="$2" LAI_UPDATE_REPO="$1" LAI_UPDATE_DIR="$W/update" "$B/deploy/update.sh"
+  sleep 0.5  # the log is written by a second process
+  grep -q "$3" "$W/update/update.log" || { cat "$W/update/update.log"; fail "$1 -> $2: not '$3'"; }
+}
+asks jbogaert-labs/lokale-ai jbogaert-labs/lokale-ai "sha256 mismatch"
+asks jbogaert-labs/lokale-ai jbogaert-labs/homeneuron "sha256 mismatch"
+asks jbogaert-labs/homeneuron jbogaert-labs/homeneuron "sha256 mismatch"
+asks jbogaert-labs/lokale-ai someone/homeneuron "is not a release of"
+asks jbogaert-labs/lokale-ai jbogaert-labs/homeneuron-x "is not a release of"
+asks someone/fork jbogaert-labs/homeneuron "is not a release of"
+
 step "Remove everything, also the settings of catalog services"
 mkdir -p /var/lib/lokale-ai-services/example
 echo 'API_KEY=x' > /var/lib/lokale-ai-services/example/.env

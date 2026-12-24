@@ -128,6 +128,26 @@ def test_cli_checks_the_name(admin, monkeypatch, capsys):
 
 
 # --------------------------------------------------------------------- updates --
+
+
+def test_update_check_follows_a_renamed_repository(admin):
+    """GitHub answers 301 for the old name. Only this request follows it, not everything the app asks for."""
+    asked = []
+
+    def github(request):
+        asked.append(request.url.path)
+        if request.url.path == "/repos/me/old/releases":
+            return httpx.Response(301, headers={"location": "https://api.github.com/repositories/1/releases?per_page=20"})
+        return httpx.Response(200, json=[{"tag_name": "v99.0.0", "html_url": "https://github.com/me/new/releases/tag/v99.0.0"}])
+
+    c = admin.ctx
+    c.http, c.settings.update_repo = httpx.AsyncClient(transport=httpx.MockTransport(github)), "me/old"
+    u = admin.get("/api/updates?refresh=1").json()
+    assert asked == ["/repos/me/old/releases", "/repositories/1/releases"]
+    assert u["latest"] == "v99.0.0" and not u["check_failed"]
+    assert c.http.follow_redirects is False
+
+
 def test_interrupted_update_does_not_block_the_next_one(admin, monkeypatch):
     s = admin.ctx.settings
     s.update_repo, s.managed_by = "acme/app", ""

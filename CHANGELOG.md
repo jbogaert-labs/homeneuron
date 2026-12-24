@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.1
+
+### Fixed
+- Updates keep working when the repository on GitHub gets another name.
+
 ## 0.9.0
 
 ### Added

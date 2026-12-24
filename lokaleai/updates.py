@@ -49,6 +49,7 @@ async def releases(c: Context, force: bool = False) -> list[dict]:
             f"https://api.github.com/repos/{repo}/releases?per_page=20",
             headers={"Accept": "application/vnd.github+json"},
             timeout=8,
+            follow_redirects=True,  # GitHub redirects the old name of a repository that was renamed
         )
         if r.status_code != 200 or not isinstance(r.json(), list):
             raise ValueError(f"HTTP {r.status_code}")

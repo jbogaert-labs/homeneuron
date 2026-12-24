@@ -91,7 +91,7 @@ jobs:
         run: sudo tests/installer/run.sh dist/lokale-ai-*/
       - name: Update from an earlier release, and back
         env:
-          OLD: "0.8.0"
+          OLD: "0.9.0"
         run: |
           set -ex
           new=$(python3 -c "import lokaleai; print(lokaleai.__version__)")
