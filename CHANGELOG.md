@@ -14,7 +14,7 @@
 - The session gets a new key after the two-factor code and after a new password.
 - A login in the browser is now a cookie together with a key that stays in the page. Each address has its own page: whoever uses http and https, or two ports, at the same time logs in on each, and the last login counts. For a script that logs in through the API the cookie is enough, as before.
 - Linking your account to SSO is finished in the same session that started it. After a change of SSO provider (`LAI_OIDC_ISSUER`) everyone links their account again.
-- A browser where you logged in before has its own limit for two-factor codes, as it already had for passwords.
+- A browser where you logged in before has its own limit for two-factor codes, as it already had for passwords. With a new password or authenticator, also after a reset by an administrator, only browsers that log in again have one.
 - The metering proxy does not pass on cookies, and requests to other services do not keep them.
 - The first-run page always asks for the setup token, also when the accounts were removed from the database while the app runs.
 

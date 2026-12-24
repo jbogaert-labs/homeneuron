@@ -3,6 +3,7 @@
 import os
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from lokaleai import auth
@@ -164,6 +165,45 @@ def test_wrong_codes_do_not_lock_out_a_known_browser(admin):
     login(owner)
     assert code(owner, totp_now(secret, time.time() + 30)) == 200
     assert [code(owner, "wrong") for _ in range(9)][-1] == 429
+
+
+def lock_out(c, name):
+    """Wrong passwords until a browser that is not known has to wait."""
+    assert [login(c, name, "wrong").status_code for _ in range(9)][-1] == 429
+
+
+@pytest.mark.parametrize("what, body", (("password", {"password": "given by an admin"}), ("reset-mfa", None)))
+def test_a_reset_ends_what_was_there_before(admin, what, body):
+    """The sessions of the account, and the limit of its own that a known browser has."""
+    kim, first = browser(admin), "for the first time"
+    assert admin.post("/api/users", json={"username": "kim", "password": first, "role": "viewer"}).status_code == 200
+    login(kim, "kim", first)
+    assert kim.post("/api/auth/password", json={"current": first, "new": PW}).status_code == 200
+    set_up_mfa(kim)
+    lock_out(browser(admin), "kim")
+    assert login(kim, "kim").status_code == 200
+    user = next(u["id"] for u in admin.get("/api/users").json() if u["username"] == "kim")
+    assert admin.post(f"/api/users/{user}/{what}", json=body).status_code == 200
+    assert kim.get("/api/auth/status").json()["user"] is None
+    assert login(kim, "kim", body["password"] if body else PW).status_code == 429
+
+
+@pytest.mark.parametrize("what", ("password", "authenticator"))
+def test_only_this_browser_stays_known(admin, what):
+    """After a new password or authenticator of your own."""
+    mine, other, new = browser(admin), browser(admin), PW
+    for c, when in ((mine, 0), (other, 30)):
+        login(c)
+        code = {"code": totp_now(admin.totp_secret, time.time() + when)}
+        assert c.post("/api/auth/mfa", json=code).status_code == 200
+    if what == "password":
+        new = "another long password"
+        assert mine.post("/api/auth/password", json={"current": PW, "new": new}).status_code == 200
+    else:
+        set_up_mfa(mine)
+    lock_out(browser(admin), "admin")
+    assert login(mine, password=new).status_code == 200
+    assert login(other, password=new).status_code == 429
 
 
 def test_setup_token_when_the_users_are_gone(client):

@@ -135,9 +135,12 @@ def _count(now: float, keys: list[str]) -> None:
 
 # A browser that logged in to an account before carries a signed "known device" cookie. Its attempts have their
 # own limit, so someone else's wrong passwords (from anywhere, or behind the same proxy address) cannot lock the
-# owner out. The cookie gives no access by itself: it only selects which counter is used.
+# owner out. The cookie gives no access by itself: it only selects which counter is used. It belongs to the password and
+# the authenticator that were used: when one of them is changed or reset, a browser from before is no longer known.
 def _device_mac(c: Context, user_id: int, nonce: str) -> str:
-    return hmac.new(server_key(c).encode(), f"device|{user_id}|{nonce}".encode(), hashlib.sha256).hexdigest()
+    row = c.db.one("SELECT pw_hash,totp_secret FROM users WHERE id=?", (user_id,))
+    what = "|".join(str(x) for x in ("device", user_id, nonce, *(row or ())))
+    return hmac.new(server_key(c).encode(), what.encode(), hashlib.sha256).hexdigest()
 
 
 def _known_device(c: Context, request: Request, user_id: int) -> str | None:
@@ -502,6 +505,7 @@ def totp_confirm(
         # Only this browser gave a code from the new authenticator. The others log in again, like after a new password.
         tx.execute("DELETE FROM sessions WHERE user_id=? AND token<>?", (user.id, _session_hash(request)))
     _renew_session(c, request, response, mfa_done=True)
+    _remember_device(c, request, response, user.id)
     c.db.audit(user.username, "totp_enabled")
     return {"ok": True}
 
@@ -526,6 +530,7 @@ def change_password(
     # Other sessions (another browser) end with the old password, and so does a copy of this browser's cookie.
     unlinked = _end_sessions(c, user, "password_changed", keep=_session_hash(request))
     _renew_session(c, request, response)
+    _remember_device(c, request, response, user.id)
     c.db.audit(user.username, "password_changed")
     return {"ok": True, "oidc_unlinked": unlinked}
 
