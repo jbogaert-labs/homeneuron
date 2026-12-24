@@ -1,6 +1,6 @@
 # Installatie en beheer
 
-*[English](install.md)* · [Terug naar README](https://github.com/jbogaert-labs/lokale-ai/blob/main/README.nl.md)
+*[English](install.md)* · [Terug naar README](https://github.com/jbogaert-labs/homeneuron/blob/main/README.nl.md)
 
 ## Veiligheid
 
@@ -23,7 +23,7 @@ Nodig: Debian 12/13 of Ubuntu 24.04+ met systemd en `python3` >= 3.11 (de instal
 het zelf, voeg `--with-ollama` toe, of installeer het later onder Plugins. In één regel, met internet:
 
 ```bash
-curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
+curl -fsSL https://docs.jbogaert.be/homeneuron/install.sh | sudo bash
 ```
 
 Dat haalt de nieuwste release op, controleert de checksum en start de installer (opties zoals
@@ -44,7 +44,7 @@ Alle Python-wheels zitten in de bundel, dus de machine heeft geen internet nodig
 beheerderswachtwoord staat in `/root/lokale-ai-admin.txt`; de laatste regels van de installer tonen het adres en hoe
 je het leest. Na de eerste aanmelding kies je een eigen wachtwoord en scan je een QR-code voor
 tweestapsverificatie. Wis het bestand daarna. De eerste beheerder heet `admin`; met `--admin-user NAAM` kies je een andere naam. Instellingen
-staan in `/etc/lokale-ai.env` (zie [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
+staan in `/etc/lokale-ai.env` (zie [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/homeneuron/blob/main/deploy/lokale-ai.env.example)).
 
 Terug naar de vorige versie: `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`. De database gaat terug naar de
 back-up die bij die versie hoort. Wat sindsdien veranderde, wordt ook geback-upt: nog eens `--rollback` brengt je terug
@@ -64,7 +64,7 @@ docker run -d --name lokale-ai --restart unless-stopped --network host -v lokale
   -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.9.1
 ```
 
-Of gebruik [`docker-compose.yml`](https://github.com/jbogaert-labs/lokale-ai/blob/main/docker-compose.yml). Voor de
+Of gebruik [`docker-compose.yml`](https://github.com/jbogaert-labs/homeneuron/blob/main/docker-compose.yml). Voor de
 GPU-weergave op een machine met een NVIDIA-kaart en de NVIDIA Container Toolkit: voeg `--gpus all` toe (in het
 Compose-bestand: haal het GPU-blok uit commentaar). Al de rest werkt zonder. De container kan geen andere diensten
 installeren: draai Ollama op de host of in een eigen container, en stel `LAI_OLLAMA_URL` in als die niet op
@@ -216,8 +216,8 @@ netwerk eerst het beheerdersaccount kan claimen.
 | `LAI_SECRET_KEY` | gemaakt door de installer | Verzegelt de MFA-sleutels in de database; bewaar hem samen met de instellingen. Leeg: een sleutelbestand `secret.key` in de datamap. Wijzigen: zet de oude waarde in `LAI_SECRET_KEY_OLD`, herstart één keer, haal die regel weg |
 | `LAI_OIDC_TRUST_MFA` | `0` | `1` = een SSO-login slaat de eigen MFA van de app over (alleen als de identiteitsprovider MFA afdwingt) |
 | `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | leeg / `SSO` | Optionele SSO. Met een andere issuer koppelt iedereen zijn account opnieuw |
-| `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Bron van de releases; `off` = geen updatecontrole |
-| `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Waar "Melden op GitHub" een issue opent |
+| `LAI_UPDATE_REPO` | `jbogaert-labs/homeneuron` | Bron van de releases; `off` = geen updatecontrole |
+| `LAI_ISSUE_REPO` | `jbogaert-labs/homeneuron` | Waar "Melden op GitHub" een issue opent |
 | `LAI_MANAGED_BY` | leeg (`docker` in de image) | `clusterforge` / `docker`: geen zelfupdate |
 | `LAI_SPONSOR_URL` / `LAI_BMC_URL` | de pagina's van het project | Sponsorknoppen (`off` = verborgen) |
 | `LAI_ALLOW_EXTERNAL_PLUGINS` | `0` | Plugin-zips laten installeren |

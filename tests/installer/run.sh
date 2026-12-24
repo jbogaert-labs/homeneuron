@@ -219,7 +219,7 @@ up 8095 98.0.0
 [[ "$(stat -c %U /var/lib/lokale-ai/lokaleai.db)" == lokaleai ]] || fail "wrong owner"
 [[ -f /var/lib/lokale-ai-services/example/.env && -f /var/lib/lokale-ai/plugins/demo/manifest.json ]] || fail "not everything restored"
 
-step "The update accepts the new name of the renamed repository, and no other"
+step "The update knows the earlier names of the repository, and accepts files of the official one only"
 mkdir "$W/github"
 cat > "$W/github/curl" <<'FAKE'
 #!/bin/bash
@@ -238,11 +238,12 @@ asks() {  # repository in the settings, repository in the answer, what the log s
   sleep 0.5  # the log is written by a second process
   grep -q "$3" "$W/update/update.log" || { cat "$W/update/update.log"; fail "$1 -> $2: not '$3'"; }
 }
-asks jbogaert-labs/lokale-ai jbogaert-labs/lokale-ai "sha256 mismatch"
-asks jbogaert-labs/lokale-ai jbogaert-labs/homeneuron "sha256 mismatch"
 asks jbogaert-labs/homeneuron jbogaert-labs/homeneuron "sha256 mismatch"
-asks jbogaert-labs/lokale-ai someone/homeneuron "is not a release of"
-asks jbogaert-labs/lokale-ai jbogaert-labs/homeneuron-x "is not a release of"
+asks jbogaert-labs/lokale-ai jbogaert-labs/homeneuron "sha256 mismatch"
+asks Jonasz1996/lokale-ai jbogaert-labs/homeneuron "sha256 mismatch"
+asks jbogaert-labs/homeneuron jbogaert-labs/lokale-ai "is not a release of"
+asks jbogaert-labs/homeneuron someone/homeneuron "is not a release of"
+asks jbogaert-labs/homeneuron jbogaert-labs/homeneuron-x "is not a release of"
 asks someone/fork jbogaert-labs/homeneuron "is not a release of"
 
 step "Remove everything, also the settings of catalog services"

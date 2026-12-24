@@ -50,8 +50,9 @@ if [[ "${LAI_MANAGED_BY:-}" == "clusterforge" ]]; then
   log "Managed by ClusterForge: self-update refused. Update via ClusterForge."
   exit 1
 fi
-REPO="${LAI_UPDATE_REPO:-jbogaert-labs/lokale-ai}"
-[[ "${REPO,,}" == "jonasz1996/lokale-ai" ]] && REPO="jbogaert-labs/lokale-ai"
+REPO="${LAI_UPDATE_REPO:-jbogaert-labs/homeneuron}"
+# Earlier names of the repository, as older installers wrote them in the settings.
+[[ "${REPO,,}" =~ ^(jonasz1996|jbogaert-labs)/lokale-ai$ ]] && REPO="jbogaert-labs/homeneuron"
 [[ "${REPO,,}" =~ ^(off|none|false|0)$ ]] && { log "LAI_UPDATE_REPO=off: no self-update."; exit 1; }
 [[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { log "LAI_UPDATE_REPO not set or invalid: no self-update."; exit 1; }
 
@@ -65,10 +66,6 @@ d=json.load(sys.stdin)
 a=[x["browser_download_url"] for x in d.get("assets",[]) if x["name"].endswith(".tar.gz") and "bundle" in x["name"]]
 print(d.get("tag_name",""), a[0] if a else "")')
 [[ -n "$url" ]] || { log "No bundle asset in the latest release."; exit 1; }
-# When the repository is renamed, GitHub redirects the old name and answers with addresses under the new one.
-if [[ "${REPO,,}" == "jbogaert-labs/lokale-ai" && "$url" == "https://github.com/jbogaert-labs/homeneuron/releases/download/"* ]]; then
-  REPO="jbogaert-labs/homeneuron"
-fi
 [[ "$url" == "https://github.com/$REPO/releases/download/"* ]] || { log "Bundle URL is not a release of $REPO."; exit 1; }
 # Never go back to an older version through the self-update (that is what --rollback is for).
 newest="$(printf '%s\n%s\n' "${FROM:-0}" "${TO#v}" | sort -V | tail -1)"

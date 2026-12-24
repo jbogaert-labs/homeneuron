@@ -21,7 +21,7 @@ hangt tijdens het draaien van CF af.
 
 ## Artefact
 
-GitHub-release van `jbogaert-labs/lokale-ai` (publieke repo), tag `v<versie>`:
+GitHub-release van `jbogaert-labs/homeneuron` (publieke repo), tag `v<versie>`:
 
 * `lokale-ai-bundle-<versie>.tar.gz` + `lokale-ai-bundle-<versie>.tar.gz.sha256`
   (broncode + wheels voor Python 3.11-3.14 op x86_64 en aarch64)
@@ -53,8 +53,8 @@ interface, de API of het auditlog.
 
 ```bash
 V=0.9.1
-cd /tmp && curl -fsSLO https://github.com/jbogaert-labs/lokale-ai/releases/download/v$V/lokale-ai-bundle-$V.tar.gz \
-  && curl -fsSLO https://github.com/jbogaert-labs/lokale-ai/releases/download/v$V/lokale-ai-bundle-$V.tar.gz.sha256 \
+cd /tmp && curl -fsSLO https://github.com/jbogaert-labs/homeneuron/releases/download/v$V/lokale-ai-bundle-$V.tar.gz \
+  && curl -fsSLO https://github.com/jbogaert-labs/homeneuron/releases/download/v$V/lokale-ai-bundle-$V.tar.gz.sha256 \
   && sha256sum -c lokale-ai-bundle-$V.tar.gz.sha256 && tar xzf lokale-ai-bundle-$V.tar.gz
 /tmp/lokale-ai-$V/deploy/install.sh --managed-by clusterforge --port 8095 \
   --set LAI_PUBLIC_URL=https://lokaleai.example --set LAI_OIDC_ISSUER=... --set LAI_OIDC_CLIENT_ID=lokale-ai

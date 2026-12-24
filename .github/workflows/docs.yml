@@ -1,4 +1,4 @@
-# Docs on GitHub Pages: https://docs.jbogaert.be/lokale-ai/ (with install.sh = deploy/get.sh).
+# Docs on GitHub Pages: https://docs.jbogaert.be/homeneuron/ (with install.sh = deploy/get.sh).
 # Pull request: build only, as a check. Push to main or by hand: build and publish.
 name: Docs
 

@@ -62,7 +62,7 @@ jobs:
           TAG: ${{ steps.ver.outputs.tag }}
         # Always tag v<version> (never the branch name): get.sh looks for v<version>.
         run: gh release create "$TAG" --draft dist/lokale-ai-bundle-* --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
-      # Signed build provenance for the bundle: `gh attestation verify <bundle> -R <owner>/lokale-ai` proves it was
+      # Signed build provenance for the bundle: `gh attestation verify <bundle> -R <owner>/homeneuron` proves it was
       # built by this workflow from this repository.
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
         if: steps.ver.outputs.skip != '1'

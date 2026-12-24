@@ -10,17 +10,17 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jbogaert-labs/lokale-ai/releases"><img src="https://img.shields.io/github/v/release/jbogaert-labs/lokale-ai?include_prereleases" alt="Release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/jbogaert-labs/lokale-ai" alt="License"></a>
+  <a href="https://github.com/jbogaert-labs/homeneuron/releases"><img src="https://img.shields.io/github/v/release/jbogaert-labs/homeneuron?include_prereleases" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/jbogaert-labs/homeneuron" alt="License"></a>
   <!-- Activated after the security test round:
-  <a href="https://scorecard.dev/viewer/?uri=github.com/jbogaert-labs/lokale-ai"><img src="https://api.scorecard.dev/projects/github.com/jbogaert-labs/lokale-ai/badge" alt="OpenSSF Scorecard"></a>
-  <a href="https://github.com/jbogaert-labs/lokale-ai/actions/workflows/codeql.yml"><img src="https://github.com/jbogaert-labs/lokale-ai/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/jbogaert-labs/homeneuron"><img src="https://api.scorecard.dev/projects/github.com/jbogaert-labs/homeneuron/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://github.com/jbogaert-labs/homeneuron/actions/workflows/codeql.yml"><img src="https://github.com/jbogaert-labs/homeneuron/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
   -->
 </p>
 
 <p align="center">
-  <a href="https://docs.jbogaert.be/lokale-ai/"><b>📖 Documentation</b></a> ·
-  <a href="https://github.com/jbogaert-labs/lokale-ai/issues">💬 Questions & ideas</a> ·
+  <a href="https://docs.jbogaert.be/homeneuron/"><b>📖 Documentation</b></a> ·
+  <a href="https://github.com/jbogaert-labs/homeneuron/issues">💬 Questions & ideas</a> ·
   <a href="https://github.com/sponsors/Jonasz1996">💖 Sponsor</a> ·
   <a href="https://buymeacoffee.com/jbogaertlabs">☕ Buy me a coffee</a>
 </p>
@@ -60,7 +60,7 @@
 
 **Linux** (Debian 12/13, Ubuntu 24.04+, Proxmox LXC, … with systemd):
 ```bash
-curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
+curl -fsSL https://docs.jbogaert.be/homeneuron/install.sh | sudo bash
 ```
 
 On a minimal Debian: `apt install curl` first; as root, leave out `sudo`.
@@ -96,7 +96,7 @@ For reference: `qwen3:0.6b` ≈ 0.5 GB, an 8B model ≈ 5-6 GB.
 
 ## Documentation
 
-[Documentation site](https://docs.jbogaert.be/lokale-ai/) ·
+[Documentation site](https://docs.jbogaert.be/homeneuron/) ·
 [Installation and operation](docs/install.md) ·
 [Writing a plugin](docs/plugins.md) ·
 [ClusterForge role](docs/clusterforge.md) ·

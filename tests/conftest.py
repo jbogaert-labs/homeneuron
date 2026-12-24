@@ -70,7 +70,7 @@ def settings(tmp_path, fake_ollama, monkeypatch):
     s.admin_user = ""
     s.admin_password = ""
     s.update_repo = ""
-    s.issue_repo = "jbogaert-labs/lokale-ai"
+    s.issue_repo = "jbogaert-labs/homeneuron"
     s.managed_by = ""
     s.oidc_issuer = ""
     s.allow_external_plugins = False
