@@ -10,7 +10,7 @@ use them. Everything stays local: no cloud AI, no telemetry.
     changes before v1.0.
 
 !!! note "New name"
-    HomeNeuron was called Lokale AI up to version 0.6. The repository, the container image, paths, services and
+    HomeNeuron was called Lokale AI up to version 0.6. The container image, paths, services and
     settings are still called `lokale-ai`.
 
 ## Install in one line

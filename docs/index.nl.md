@@ -10,7 +10,7 @@ de apps die ze gebruiken. Alles blijft lokaal: geen cloud-AI, geen telemetrie.
     ingrijpende wijzigingen vóór v1.0.
 
 !!! note "Nieuwe naam"
-    HomeNeuron heette tot en met versie 0.6 Lokale AI. De repository, het containerimage, de paden, diensten en
+    HomeNeuron heette tot en met versie 0.6 Lokale AI. Het containerimage, de paden, diensten en
     instellingen heten nog steeds `lokale-ai`.
 
 ## Installeren in één regel

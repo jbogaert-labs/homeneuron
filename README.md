@@ -41,7 +41,7 @@
 </details>
 
 > [!WARNING]
-> **New name.** HomeNeuron was called Lokale AI up to version 0.6. Only the visible name changed: the repository, the container image, paths, services and settings are still called `lokale-ai`.
+> **New name.** HomeNeuron was called Lokale AI up to version 0.6. Only the visible name and the repository changed: the container image, paths, services and settings are still called `lokale-ai`.
 
 > **Early stage.** HomeNeuron serves the AI features of my other apps every day, but it is young software. Expect breaking changes before v1.0.
 

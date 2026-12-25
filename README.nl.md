@@ -41,7 +41,7 @@
 </details>
 
 > [!WARNING]
-> **Nieuwe naam.** HomeNeuron heette tot en met versie 0.6 Lokale AI. Alleen de zichtbare naam is anders: de repository, het containerimage, de paden, diensten en instellingen heten nog steeds `lokale-ai`.
+> **Nieuwe naam.** HomeNeuron heette tot en met versie 0.6 Lokale AI. Alleen de zichtbare naam en de repository zijn anders: het containerimage, de paden, diensten en instellingen heten nog steeds `lokale-ai`.
 
 > **Vroege fase.** HomeNeuron bedient elke dag de AI-functies van mijn andere apps, maar het is jonge software. Verwacht ingrijpende wijzigingen vóór v1.0.
 
