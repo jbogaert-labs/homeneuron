@@ -18,7 +18,7 @@ use them. Everything stays local: no cloud AI, no telemetry.
 Linux (Debian 12/13, Ubuntu 24.04+, Proxmox LXC, … with systemd):
 
 ```bash
-curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
+curl -fsSL https://docs.jbogaert.be/homeneuron/install.sh | sudo bash
 ```
 
 Add `-s -- --with-ollama` after `sudo bash` to install Ollama too. Running the same command again updates
@@ -30,4 +30,4 @@ HomeNeuron; your settings are kept. Details, the offline bundle and Docker: [Ins
 | [Writing a plugin](plugins.md) | [Een plugin schrijven](plugins.nl.md) |
 | [ClusterForge role](clusterforge.md) | [ClusterForge-rol](clusterforge.nl.md) |
 
-Source code and releases: [github.com/jbogaert-labs/lokale-ai](https://github.com/jbogaert-labs/lokale-ai)
+Source code and releases: [github.com/jbogaert-labs/homeneuron](https://github.com/jbogaert-labs/homeneuron)

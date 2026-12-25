@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- The repository is now `jbogaert-labs/homeneuron` and the guide is at `docs.jbogaert.be/homeneuron/`. Settings with the old name of the repository keep working. The container image, the service names and the paths stay the same.
+
 ## 0.9.1
 
 ### Fixed

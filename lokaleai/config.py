@@ -23,15 +23,15 @@ def _int(name: str, default: int) -> int:
         return default
 
 
-OFFICIAL_REPO = "jbogaert-labs/lokale-ai"
+OFFICIAL_REPO = "jbogaert-labs/homeneuron"
 
 
 def _update_repo() -> str:
-    """Release repository for the update check. Older installers wrote an empty value and the old repo name."""
+    """Release repository for the update check. Older installers wrote an empty value or an old repo name."""
     v = os.environ.get("LAI_UPDATE_REPO", "").strip()
     if v.lower() in ("off", "none", "false", "0"):
         return ""
-    if not v or v.lower() == "jonasz1996/lokale-ai":
+    if not v or v.lower() in ("jonasz1996/lokale-ai", "jbogaert-labs/lokale-ai"):
         return OFFICIAL_REPO
     return v
 
@@ -108,7 +108,7 @@ class Settings:
     # Unset or empty = the official repository; "off" = no update check and no self-update.
     update_repo: str = field(default_factory=lambda: _update_repo())
     # Repository where "Report a bug" opens a new issue.
-    issue_repo: str = field(default_factory=lambda: os.environ.get("LAI_ISSUE_REPO", "jbogaert-labs/lokale-ai").strip())
+    issue_repo: str = field(default_factory=lambda: os.environ.get("LAI_ISSUE_REPO", "jbogaert-labs/homeneuron").strip())
     managed_by: str = field(default_factory=lambda: _managed_by())
     # Sponsor buttons ("off" = hidden).
     sponsor_url: str = field(default_factory=lambda: _link("LAI_SPONSOR_URL", "https://github.com/sponsors/Jonasz1996"))

@@ -260,7 +260,7 @@ def test_crash_reporter(admin):
     d = admin.get("/api/crash").json()
     row = next(x for x in d["crashes"] if "kapot" in x["message"])
     assert row["count"] == 2 and "hunter2" not in row["message"] + (row["detail"] or "")
-    assert row["issue_url"].startswith("https://github.com/jbogaert-labs/lokale-ai/issues/new?")
+    assert row["issue_url"].startswith("https://github.com/jbogaert-labs/homeneuron/issues/new?")
     assert admin.post("/api/crash/client", json={"message": "TypeError: x is undefined", "page": "#/p/gpu"}).json()["ok"]
     txt = admin.get("/api/crash/export?fmt=txt")
     assert txt.status_code == 200 and "attachment" in txt.headers["content-disposition"] and "TypeError" in txt.text
@@ -280,7 +280,8 @@ def test_openapi_needs_login_and_security_txt(client):
 def test_update_repo_defaults(monkeypatch):
     from lokaleai.config import OFFICIAL_REPO, _update_repo
 
-    for v, want in [("", OFFICIAL_REPO), ("Jonasz1996/lokale-ai", OFFICIAL_REPO), ("off", ""), ("me/fork", "me/fork")]:
+    old = [(v, OFFICIAL_REPO) for v in ("", "Jonasz1996/lokale-ai", "jbogaert-labs/lokale-ai")]
+    for v, want in [*old, ("off", ""), ("me/fork", "me/fork")]:
         monkeypatch.setenv("LAI_UPDATE_REPO", v)
         assert _update_repo() == want
     monkeypatch.delenv("LAI_UPDATE_REPO")

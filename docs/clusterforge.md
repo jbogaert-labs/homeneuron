@@ -20,7 +20,7 @@ ClusterForge is down: CF only runs the steps below, nothing at runtime depends o
 
 ## Artifact
 
-GitHub release of `jbogaert-labs/lokale-ai` (public repo), tag `v<version>`:
+GitHub release of `jbogaert-labs/homeneuron` (public repo), tag `v<version>`:
 
 * `lokale-ai-bundle-<version>.tar.gz` + `lokale-ai-bundle-<version>.tar.gz.sha256`
   (source + wheels for Python 3.11-3.14 on x86_64 and aarch64)
@@ -52,8 +52,8 @@ the UI, the API or the audit log.
 
 ```bash
 V=0.9.1
-cd /tmp && curl -fsSLO https://github.com/jbogaert-labs/lokale-ai/releases/download/v$V/lokale-ai-bundle-$V.tar.gz \
-  && curl -fsSLO https://github.com/jbogaert-labs/lokale-ai/releases/download/v$V/lokale-ai-bundle-$V.tar.gz.sha256 \
+cd /tmp && curl -fsSLO https://github.com/jbogaert-labs/homeneuron/releases/download/v$V/lokale-ai-bundle-$V.tar.gz \
+  && curl -fsSLO https://github.com/jbogaert-labs/homeneuron/releases/download/v$V/lokale-ai-bundle-$V.tar.gz.sha256 \
   && sha256sum -c lokale-ai-bundle-$V.tar.gz.sha256 && tar xzf lokale-ai-bundle-$V.tar.gz
 /tmp/lokale-ai-$V/deploy/install.sh --managed-by clusterforge --port 8095 \
   --set LAI_PUBLIC_URL=https://lokaleai.example --set LAI_OIDC_ISSUER=... --set LAI_OIDC_CLIENT_ID=lokale-ai

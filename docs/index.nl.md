@@ -18,7 +18,7 @@ de apps die ze gebruiken. Alles blijft lokaal: geen cloud-AI, geen telemetrie.
 Linux (Debian 12/13, Ubuntu 24.04+, Proxmox-LXC, … met systemd):
 
 ```bash
-curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
+curl -fsSL https://docs.jbogaert.be/homeneuron/install.sh | sudo bash
 ```
 
 Zet `-s -- --with-ollama` na `sudo bash` om ook Ollama te installeren. Hetzelfde commando opnieuw draaien werkt
@@ -31,4 +31,4 @@ HomeNeuron bij; je instellingen blijven staan. Details, de offline bundel en Doc
 | [Een plugin schrijven](plugins.nl.md) | [Writing a plugin](plugins.md) |
 | [ClusterForge-rol](clusterforge.nl.md) | [ClusterForge role](clusterforge.md) |
 
-Broncode en releases: [github.com/jbogaert-labs/lokale-ai](https://github.com/jbogaert-labs/lokale-ai)
+Broncode en releases: [github.com/jbogaert-labs/homeneuron](https://github.com/jbogaert-labs/homeneuron)

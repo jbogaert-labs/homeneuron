@@ -1,6 +1,6 @@
 # Installation and operation
 
-*[Nederlands](install.nl.md)* · [Back to README](https://github.com/jbogaert-labs/lokale-ai#readme)
+*[Nederlands](install.nl.md)* · [Back to README](https://github.com/jbogaert-labs/homeneuron#readme)
 
 ## Safety
 
@@ -22,7 +22,7 @@ yourself, add `--with-ollama`, or install it later under Plugins. In a Proxmox L
 nesting and keyctl enabled. One line, with internet:
 
 ```bash
-curl -fsSL https://docs.jbogaert.be/lokale-ai/install.sh | sudo bash
+curl -fsSL https://docs.jbogaert.be/homeneuron/install.sh | sudo bash
 ```
 
 It downloads the latest release, checks the checksum and runs the installer (options such as
@@ -42,7 +42,7 @@ sudo ./deploy/install.sh            # add --port 8095 to change the port
 The bundle contains all Python wheels, so no internet access is needed on the box. The first admin
 password is written to `/root/lokale-ai-admin.txt`; the last lines of the installer show the address to open and
 how to read it. After the first login you choose your own password, then scan a QR code to set up two-factor
-authentication. Delete the file after that. The first administrator is called `admin`; `--admin-user NAME` picks another name. Settings live in `/etc/lokale-ai.env` (see [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/lokale-ai/blob/main/deploy/lokale-ai.env.example)).
+authentication. Delete the file after that. The first administrator is called `admin`; `--admin-user NAME` picks another name. Settings live in `/etc/lokale-ai.env` (see [deploy/lokale-ai.env.example](https://github.com/jbogaert-labs/homeneuron/blob/main/deploy/lokale-ai.env.example)).
 
 Roll back to the previous version: `sudo /opt/lokale-ai/current/deploy/install.sh --rollback`. The database goes back to
 the backup that belongs to that version. What changed since then is kept in a backup too, so running `--rollback` again
@@ -62,7 +62,7 @@ docker run -d --name lokale-ai --restart unless-stopped --network host -v lokale
   -e LAI_PROXY_ENABLED=1 ghcr.io/jbogaert-labs/lokale-ai:v0.9.1
 ```
 
-Or use [`docker-compose.yml`](https://github.com/jbogaert-labs/lokale-ai/blob/main/docker-compose.yml). For the GPU
+Or use [`docker-compose.yml`](https://github.com/jbogaert-labs/homeneuron/blob/main/docker-compose.yml). For the GPU
 view on a machine with an NVIDIA card and the NVIDIA Container Toolkit, add `--gpus all` (in the Compose file:
 uncomment the GPU block). Everything else works without it. The container cannot install other services: run
 Ollama on the host or in its own container, and set `LAI_OLLAMA_URL` when it is not at `http://127.0.0.1:11434`.
@@ -211,8 +211,8 @@ on the network can claim the admin account first.
 | `LAI_SECRET_KEY` | made by the installer | Seals the MFA seeds in the database; keep it with the settings. Empty: a key file `secret.key` in the data directory. To change it: put the old value in `LAI_SECRET_KEY_OLD`, restart once, remove that line |
 | `LAI_OIDC_TRUST_MFA` | `0` | `1` = an SSO login skips this app's own MFA (only if the identity provider enforces MFA) |
 | `LAI_OIDC_ISSUER` / `_CLIENT_ID` / `_CLIENT_SECRET` / `_LABEL` | empty / `SSO` | Optional SSO. With another issuer, everyone links their account again |
-| `LAI_UPDATE_REPO` | `jbogaert-labs/lokale-ai` | Release source; `off` = no update check |
-| `LAI_ISSUE_REPO` | `jbogaert-labs/lokale-ai` | Where "Report on GitHub" opens an issue |
+| `LAI_UPDATE_REPO` | `jbogaert-labs/homeneuron` | Release source; `off` = no update check |
+| `LAI_ISSUE_REPO` | `jbogaert-labs/homeneuron` | Where "Report on GitHub" opens an issue |
 | `LAI_MANAGED_BY` | empty (`docker` in the image) | `clusterforge` / `docker`: no self-update |
 | `LAI_SPONSOR_URL` / `LAI_BMC_URL` | the project's pages | Sponsor buttons (`off` = hidden) |
 | `LAI_ALLOW_EXTERNAL_PLUGINS` | `0` | Allow installing plugin zips |
